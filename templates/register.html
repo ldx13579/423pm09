@@ -10,37 +10,80 @@
                 <h4 class="card-title mb-0">📝 用户注册</h4>
             </div>
             <div class="card-body">
-                <form method="POST">
+                <form method="POST" id="registerForm" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    
                     <div class="row">
                         <div class="col-md-6 mb-3">
                             <label for="username" class="form-label">用户名 *</label>
-                            <input type="text" class="form-control" id="username" name="username" required>
+                            <input type="text" class="form-control" id="username" name="username" 
+                                   required minlength="3" maxlength="20"
+                                   placeholder="3-20个字符，字母数字下划线">
+                            <div class="invalid-feedback" id="usernameError"></div>
+                            <div class="form-text">3-20个字符，支持字母、数字和下划线</div>
                         </div>
                         <div class="col-md-6 mb-3">
                             <label for="real_name" class="form-label">真实姓名</label>
-                            <input type="text" class="form-control" id="real_name" name="real_name">
+                            <input type="text" class="form-control" id="real_name" name="real_name"
+                                   minlength="2" maxlength="20"
+                                   placeholder="实名认证时必填">
+                            <div class="invalid-feedback" id="realNameError"></div>
+                            <div class="form-text">2-20个中文字符或英文字母</div>
                         </div>
                     </div>
                     
                     <div class="row">
                         <div class="col-md-6 mb-3">
                             <label for="password" class="form-label">密码 *</label>
-                            <input type="password" class="form-control" id="password" name="password" required>
+                            <div class="input-group">
+                                <input type="password" class="form-control" id="password" name="password"
+                                       required minlength="{{ min_password_length }}" maxlength="128">
+                                <button class="btn btn-outline-secondary" type="button" id="togglePassword">
+                                    👁️
+                                </button>
+                            </div>
+                            <div class="invalid-feedback" id="passwordError"></div>
+                            <div class="form-text">
+                                至少{{ min_password_length }}个字符，最长128个字符
+                            </div>
+                            <div class="mt-2">
+                                <div class="progress" style="height: 5px;">
+                                    <div class="progress-bar" id="passwordStrength" 
+                                         role="progressbar" style="width: 0%;"></div>
+                                </div>
+                                <small class="text-muted" id="passwordStrengthText">密码强度</small>
+                            </div>
                         </div>
                         <div class="col-md-6 mb-3">
                             <label for="confirm_password" class="form-label">确认密码 *</label>
-                            <input type="password" class="form-control" id="confirm_password" name="confirm_password" required>
+                            <div class="input-group">
+                                <input type="password" class="form-control" id="confirm_password" 
+                                       name="confirm_password" required>
+                                <button class="btn btn-outline-secondary" type="button" id="toggleConfirmPassword">
+                                    👁️
+                                </button>
+                            </div>
+                            <div class="invalid-feedback" id="confirmPasswordError"></div>
+                            <div class="form-text">请再次输入密码</div>
                         </div>
                     </div>
                     
                     <div class="row">
                         <div class="col-md-6 mb-3">
                             <label for="student_id" class="form-label">学号</label>
-                            <input type="text" class="form-control" id="student_id" name="student_id">
+                            <input type="text" class="form-control" id="student_id" name="student_id"
+                                   minlength="8" maxlength="15"
+                                   placeholder="8-15位数字">
+                            <div class="invalid-feedback" id="studentIdError"></div>
+                            <div class="form-text">8-15位数字，用于实名认证</div>
                         </div>
                         <div class="col-md-6 mb-3">
                             <label for="phone" class="form-label">手机号</label>
-                            <input type="tel" class="form-control" id="phone" name="phone" maxlength="11">
+                            <input type="tel" class="form-control" id="phone" name="phone"
+                                   maxlength="11" pattern="^1[3-9]\d{9}$"
+                                   placeholder="11位有效手机号">
+                            <div class="invalid-feedback" id="phoneError"></div>
+                            <div class="form-text">11位有效手机号码，用于实名认证</div>
                         </div>
                     </div>
                     
@@ -64,8 +107,14 @@
                         <small>💡 提示：填写真实姓名、学号和手机号可直接完成实名认证，否则需要后续补充认证才能发布或接单。</small>
                     </div>
                     
+                    <div id="errorAlert" class="alert alert-danger d-none">
+                        <ul id="errorList" class="mb-0"></ul>
+                    </div>
+                    
                     <div class="d-grid gap-2">
-                        <button type="submit" class="btn btn-primary btn-lg">注册</button>
+                        <button type="submit" class="btn btn-primary btn-lg" id="submitBtn">
+                            注册
+                        </button>
                     </div>
                 </form>
             </div>
@@ -75,4 +124,230 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const minPasswordLength = {{ min_password_length }};
+let isSubmitting = false;
+
+function validateUsername(username) {
+    const errors = [];
+    if (!username) {
+        errors.push('用户名不能为空');
+    } else if (username.length < 3) {
+        errors.push('用户名至少需要3个字符');
+    } else if (username.length > 20) {
+        errors.push('用户名不能超过20个字符');
+    } else if (!/^[a-zA-Z0-9_]+$/.test(username)) {
+        errors.push('用户名只能包含字母、数字和下划线');
+    }
+    return errors;
+}
+
+function validatePassword(password) {
+    const errors = [];
+    if (!password) {
+        errors.push('密码不能为空');
+    } else if (password.length < minPasswordLength) {
+        errors.push(`密码至少需要${minPasswordLength}个字符`);
+    } else if (password.length > 128) {
+        errors.push('密码不能超过128个字符');
+    }
+    return errors;
+}
+
+function calculatePasswordStrength(password) {
+    let strength = 0;
+    if (!password || password.length < minPasswordLength) {
+        return { level: 0, text: '密码强度', color: 'bg-secondary' };
+    }
+    
+    if (password.length >= minPasswordLength) strength += 1;
+    if (password.length >= 12) strength += 1;
+    if (/[a-z]/.test(password) && /[A-Z]/.test(password)) strength += 1;
+    if (/\d/.test(password)) strength += 1;
+    if (/[^a-zA-Z0-9]/.test(password)) strength += 1;
+    
+    if (strength <= 1) {
+        return { level: 25, text: '弱', color: 'bg-danger' };
+    } else if (strength <= 2) {
+        return { level: 50, text: '一般', color: 'bg-warning' };
+    } else if (strength <= 3) {
+        return { level: 75, text: '强', color: 'bg-info' };
+    } else {
+        return { level: 100, text: '非常强', color: 'bg-success' };
+    }
+}
+
+function validateStudentId(studentId) {
+    if (!studentId) return [];
+    const errors = [];
+    if (!/^\d{8,15}$/.test(studentId)) {
+        errors.push('学号格式不正确，应为8-15位数字');
+    }
+    return errors;
+}
+
+function validatePhone(phone) {
+    if (!phone) return [];
+    const errors = [];
+    if (!/^1[3-9]\d{9}$/.test(phone)) {
+        errors.push('手机号格式不正确，应为11位有效手机号码');
+    }
+    return errors;
+}
+
+function validateRealName(realName) {
+    if (!realName) return [];
+    const errors = [];
+    if (realName.length < 2 || realName.length > 20) {
+        errors.push('姓名长度应为2-20个字符');
+    }
+    return errors;
+}
+
+function showErrors(errors) {
+    const errorAlert = document.getElementById('errorAlert');
+    const errorList = document.getElementById('errorList');
+    
+    if (errors.length > 0) {
+        errorList.innerHTML = errors.map(e => `<li>${e}</li>`).join('');
+        errorAlert.classList.remove('d-none');
+        errorAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+        errorAlert.classList.add('d-none');
+    }
+}
+
+function updateFieldValidation(fieldId, errorId, errors) {
+    const field = document.getElementById(fieldId);
+    const errorEl = document.getElementById(errorId);
+    
+    if (errors.length > 0) {
+        field.classList.add('is-invalid');
+        field.classList.remove('is-valid');
+        errorEl.textContent = errors[0];
+        errorEl.style.display = 'block';
+    } else {
+        field.classList.remove('is-invalid');
+        field.classList.add('is-valid');
+        errorEl.style.display = 'none';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const form = document.getElementById('registerForm');
+    const submitBtn = document.getElementById('submitBtn');
+    
+    document.getElementById('togglePassword').addEventListener('click', function() {
+        const passwordInput = document.getElementById('password');
+        passwordInput.type = passwordInput.type === 'password' ? 'text' : 'password';
+        this.textContent = passwordInput.type === 'password' ? '👁️' : '🙈';
+    });
+    
+    document.getElementById('toggleConfirmPassword').addEventListener('click', function() {
+        const passwordInput = document.getElementById('confirm_password');
+        passwordInput.type = passwordInput.type === 'password' ? 'text' : 'password';
+        this.textContent = passwordInput.type === 'password' ? '👁️' : '🙈';
+    });
+    
+    document.getElementById('username').addEventListener('input', function() {
+        const errors = validateUsername(this.value);
+        updateFieldValidation('username', 'usernameError', errors);
+    });
+    
+    document.getElementById('real_name').addEventListener('input', function() {
+        const errors = validateRealName(this.value);
+        updateFieldValidation('real_name', 'realNameError', errors);
+    });
+    
+    document.getElementById('password').addEventListener('input', function() {
+        const password = this.value;
+        const errors = validatePassword(password);
+        updateFieldValidation('password', 'passwordError', errors);
+        
+        const strength = calculatePasswordStrength(password);
+        const strengthBar = document.getElementById('passwordStrength');
+        const strengthText = document.getElementById('passwordStrengthText');
+        
+        strengthBar.style.width = strength.level + '%';
+        strengthBar.className = 'progress-bar ' + strength.color;
+        strengthText.textContent = strength.text;
+        
+        const confirmPassword = document.getElementById('confirm_password').value;
+        if (confirmPassword) {
+            const confirmErrors = [];
+            if (confirmPassword !== password) {
+                confirmErrors.push('两次输入的密码不一致');
+            }
+            updateFieldValidation('confirm_password', 'confirmPasswordError', confirmErrors);
+        }
+    });
+    
+    document.getElementById('confirm_password').addEventListener('input', function() {
+        const password = document.getElementById('password').value;
+        const confirmPassword = this.value;
+        const errors = [];
+        
+        if (!confirmPassword) {
+            errors.push('请确认密码');
+        } else if (confirmPassword !== password) {
+            errors.push('两次输入的密码不一致');
+        }
+        
+        updateFieldValidation('confirm_password', 'confirmPasswordError', errors);
+    });
+    
+    document.getElementById('student_id').addEventListener('input', function() {
+        const errors = validateStudentId(this.value);
+        updateFieldValidation('student_id', 'studentIdError', errors);
+    });
+    
+    document.getElementById('phone').addEventListener('input', function() {
+        const errors = validatePhone(this.value);
+        updateFieldValidation('phone', 'phoneError', errors);
+    });
+    
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (isSubmitting) {
+            return;
+        }
+        
+        const allErrors = [];
+        
+        const username = document.getElementById('username').value;
+        const password = document.getElementById('password').value;
+        const confirmPassword = document.getElementById('confirm_password').value;
+        const realName = document.getElementById('real_name').value;
+        const studentId = document.getElementById('student_id').value;
+        const phone = document.getElementById('phone').value;
+        
+        allErrors.push(...validateUsername(username));
+        allErrors.push(...validatePassword(password));
+        allErrors.push(...validateRealName(realName));
+        allErrors.push(...validateStudentId(studentId));
+        allErrors.push(...validatePhone(phone));
+        
+        if (password !== confirmPassword) {
+            allErrors.push('两次输入的密码不一致');
+        }
+        
+        if (allErrors.length > 0) {
+            showErrors(allErrors);
+            return;
+        }
+        
+        isSubmitting = true;
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>注册中...';
+        
+        document.getElementById('errorAlert').classList.add('d-none');
+        
+        form.submit();
+    });
+});
+</script>
 {% endblock %}

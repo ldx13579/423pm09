@@ -3,14 +3,94 @@ from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.utils import secure_filename
 from datetime import datetime, timedelta
 import os
+import re
+from sqlalchemy.exc import IntegrityError
 from app import app, db
 from models import User, Order, OrderPhoto, OrderStatusHistory, Notification
 from utils import RewardCalculator, NotificationService, CreditSystem
 
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
 
+USERNAME_PATTERN = re.compile(r'^[a-zA-Z0-9_]{3,20}$')
+STUDENT_ID_PATTERN = re.compile(r'^[0-9]{8,15}$')
+PHONE_PATTERN = re.compile(r'^1[3-9]\d{9}$')
+REAL_NAME_PATTERN = re.compile(r'^[\u4e00-\u9fa5a-zA-Z\s]{2,20}$')
+
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+def validate_username(username):
+    if not username:
+        return False, '用户名不能为空'
+    if len(username) < 3:
+        return False, '用户名至少需要3个字符'
+    if len(username) > 20:
+        return False, '用户名不能超过20个字符'
+    if not USERNAME_PATTERN.match(username):
+        return False, '用户名只能包含字母、数字和下划线'
+    return True, ''
+
+def validate_password(password, min_length=None):
+    if min_length is None:
+        min_length = app.config.get('MIN_PASSWORD_LENGTH', 6)
+    if not password:
+        return False, '密码不能为空'
+    if len(password) < min_length:
+        return False, f'密码至少需要{min_length}个字符'
+    if len(password) > 128:
+        return False, '密码不能超过128个字符'
+    return True, ''
+
+def validate_student_id(student_id):
+    if not student_id:
+        return True, ''
+    if not STUDENT_ID_PATTERN.match(student_id):
+        return False, '学号格式不正确，应为8-15位数字'
+    return True, ''
+
+def validate_phone(phone):
+    if not phone:
+        return True, ''
+    if not PHONE_PATTERN.match(phone):
+        return False, '手机号格式不正确，应为11位有效手机号码'
+    return True, ''
+
+def validate_real_name(real_name):
+    if not real_name:
+        return True, ''
+    if not REAL_NAME_PATTERN.match(real_name):
+        return False, '姓名格式不正确，应为2-20个中文字符或英文字母'
+    return True, ''
+
+def validate_registration_form(form_data):
+    errors = []
+    
+    is_valid, msg = validate_username(form_data.get('username', ''))
+    if not is_valid:
+        errors.append(msg)
+    
+    is_valid, msg = validate_password(form_data.get('password', ''))
+    if not is_valid:
+        errors.append(msg)
+    
+    password = form_data.get('password', '')
+    confirm_password = form_data.get('confirm_password', '')
+    if password != confirm_password:
+        errors.append('两次输入的密码不一致')
+    
+    is_valid, msg = validate_real_name(form_data.get('real_name', ''))
+    if not is_valid:
+        errors.append(msg)
+    
+    is_valid, msg = validate_student_id(form_data.get('student_id', ''))
+    if not is_valid:
+        errors.append(msg)
+    
+    is_valid, msg = validate_phone(form_data.get('phone', ''))
+    if not is_valid:
+        errors.append(msg)
+    
+    return len(errors) == 0, errors
 
 @app.route('/')
 def index():
@@ -24,47 +104,75 @@ def register():
         return redirect(url_for('dashboard'))
     
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
-        confirm_password = request.form.get('confirm_password')
-        real_name = request.form.get('real_name')
-        student_id = request.form.get('student_id')
-        phone = request.form.get('phone')
+        form_data = {
+            'username': request.form.get('username', '').strip(),
+            'password': request.form.get('password', ''),
+            'confirm_password': request.form.get('confirm_password', ''),
+            'real_name': request.form.get('real_name', '').strip(),
+            'student_id': request.form.get('student_id', '').strip(),
+            'phone': request.form.get('phone', '').strip(),
+        }
         role = request.form.get('role', 'user')
         
-        if password != confirm_password:
-            flash('两次输入的密码不一致', 'danger')
+        is_valid, errors = validate_registration_form(form_data)
+        if not is_valid:
+            for error in errors:
+                flash(error, 'danger')
             return redirect(url_for('register'))
         
-        if User.query.filter_by(username=username).first():
+        username = form_data['username']
+        password = form_data['password']
+        real_name = form_data['real_name'] or None
+        student_id = form_data['student_id'] or None
+        phone = form_data['phone'] or None
+        
+        existing_user = User.query.filter_by(username=username).first()
+        if existing_user:
             flash('用户名已存在', 'danger')
             return redirect(url_for('register'))
         
-        if student_id and User.query.filter_by(student_id=student_id).first():
-            flash('该学号已被注册', 'danger')
+        if student_id:
+            existing_student = User.query.filter_by(student_id=student_id).first()
+            if existing_student:
+                flash('该学号已被注册', 'danger')
+                return redirect(url_for('register'))
+        
+        if phone:
+            existing_phone = User.query.filter_by(phone=phone).first()
+            if existing_phone:
+                flash('该手机号已被注册', 'danger')
+                return redirect(url_for('register'))
+        
+        try:
+            user = User(
+                username=username,
+                real_name=real_name,
+                student_id=student_id,
+                phone=phone,
+                role=role,
+                is_verified=bool(student_id and phone and real_name)
+            )
+            user.set_password(password)
+            
+            db.session.add(user)
+            db.session.commit()
+            
+            flash('注册成功！请登录', 'success')
+            return redirect(url_for('login'))
+            
+        except IntegrityError as e:
+            db.session.rollback()
+            app.logger.error(f"IntegrityError during registration: {str(e)}")
+            flash('注册失败，可能是用户名、学号或手机号已被占用', 'danger')
             return redirect(url_for('register'))
-        
-        if phone and User.query.filter_by(phone=phone).first():
-            flash('该手机号已被注册', 'danger')
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"Error during registration: {str(e)}")
+            flash('注册失败，请稍后重试', 'danger')
             return redirect(url_for('register'))
-        
-        user = User(
-            username=username,
-            real_name=real_name,
-            student_id=student_id,
-            phone=phone,
-            role=role,
-            is_verified=bool(student_id and phone and real_name)
-        )
-        user.set_password(password)
-        
-        db.session.add(user)
-        db.session.commit()
-        
-        flash('注册成功！请登录', 'success')
-        return redirect(url_for('login'))
     
-    return render_template('register.html')
+    min_password_length = app.config.get('MIN_PASSWORD_LENGTH', 6)
+    return render_template('register.html', min_password_length=min_password_length)
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -126,31 +234,72 @@ def verify():
         return redirect(url_for('dashboard'))
     
     if request.method == 'POST':
-        real_name = request.form.get('real_name')
-        student_id = request.form.get('student_id')
-        phone = request.form.get('phone')
+        real_name = request.form.get('real_name', '').strip()
+        student_id = request.form.get('student_id', '').strip()
+        phone = request.form.get('phone', '').strip()
+        
+        form_data = {
+            'real_name': real_name,
+            'student_id': student_id,
+            'phone': phone,
+        }
         
         if not all([real_name, student_id, phone]):
             flash('请填写完整的实名认证信息', 'danger')
             return redirect(url_for('verify'))
         
-        if User.query.filter(User.student_id == student_id, User.id != current_user.id).first():
+        is_valid, msg = validate_real_name(real_name)
+        if not is_valid:
+            flash(msg, 'danger')
+            return redirect(url_for('verify'))
+        
+        is_valid, msg = validate_student_id(student_id)
+        if not is_valid:
+            flash(msg, 'danger')
+            return redirect(url_for('verify'))
+        
+        is_valid, msg = validate_phone(phone)
+        if not is_valid:
+            flash(msg, 'danger')
+            return redirect(url_for('verify'))
+        
+        existing_student = User.query.filter(
+            User.student_id == student_id, 
+            User.id != current_user.id
+        ).first()
+        if existing_student:
             flash('该学号已被其他用户绑定', 'danger')
             return redirect(url_for('verify'))
         
-        if User.query.filter(User.phone == phone, User.id != current_user.id).first():
+        existing_phone = User.query.filter(
+            User.phone == phone, 
+            User.id != current_user.id
+        ).first()
+        if existing_phone:
             flash('该手机号已被其他用户绑定', 'danger')
             return redirect(url_for('verify'))
         
-        current_user.real_name = real_name
-        current_user.student_id = student_id
-        current_user.phone = phone
-        current_user.is_verified = True
-        
-        db.session.commit()
-        
-        flash('实名认证成功！', 'success')
-        return redirect(url_for('dashboard'))
+        try:
+            current_user.real_name = real_name
+            current_user.student_id = student_id
+            current_user.phone = phone
+            current_user.is_verified = True
+            
+            db.session.commit()
+            
+            flash('实名认证成功！', 'success')
+            return redirect(url_for('dashboard'))
+            
+        except IntegrityError as e:
+            db.session.rollback()
+            app.logger.error(f"IntegrityError during verification: {str(e)}")
+            flash('认证失败，可能是学号或手机号已被占用', 'danger')
+            return redirect(url_for('verify'))
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"Error during verification: {str(e)}")
+            flash('认证失败，请稍后重试', 'danger')
+            return redirect(url_for('verify'))
     
     return render_template('verify.html')
 
