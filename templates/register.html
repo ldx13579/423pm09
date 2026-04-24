@@ -12,6 +12,7 @@
             <div class="card-body">
                 <form method="POST" id="registerForm" novalidate>
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="registration_token" value="{{ registration_token }}">
                     
                     <div class="row">
                         <div class="col-md-6 mb-3">

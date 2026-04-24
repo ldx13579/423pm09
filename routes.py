@@ -4,12 +4,104 @@ from werkzeug.utils import secure_filename
 from datetime import datetime, timedelta
 import os
 import re
+import secrets
+import hashlib
+from threading import Lock
 from sqlalchemy.exc import IntegrityError
 from app import app, db
 from models import User, Order, OrderPhoto, OrderStatusHistory, Notification
 from utils import RewardCalculator, NotificationService, CreditSystem
 
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
+
+DEFAULT_REGISTRATION_TOKEN_EXPIRE_SECONDS = 300
+DEFAULT_MAX_REGISTRATIONS_PER_IP_PER_HOUR = 5
+
+registration_tokens = {}
+ip_registration_counts = {}
+registration_lock = Lock()
+
+def get_token_expire_seconds():
+    with app.app_context():
+        return app.config.get('REGISTRATION_TOKEN_EXPIRE_SECONDS', DEFAULT_REGISTRATION_TOKEN_EXPIRE_SECONDS)
+
+def get_max_registrations_per_ip():
+    with app.app_context():
+        return app.config.get('MAX_REGISTRATIONS_PER_IP_PER_HOUR', DEFAULT_MAX_REGISTRATIONS_PER_IP_PER_HOUR)
+
+def generate_registration_token():
+    token = secrets.token_urlsafe(32)
+    expire_seconds = get_token_expire_seconds()
+    expires_at = datetime.utcnow() + timedelta(seconds=expire_seconds)
+    registration_tokens[token] = {
+        'expires_at': expires_at,
+        'used': False
+    }
+    return token
+
+def validate_registration_token(token):
+    if not token:
+        return False, '无效的注册令牌'
+    
+    token_data = registration_tokens.get(token)
+    if not token_data:
+        return False, '注册令牌不存在或已过期'
+    
+    if token_data['used']:
+        return False, '注册令牌已被使用'
+    
+    if datetime.utcnow() > token_data['expires_at']:
+        del registration_tokens[token]
+        return False, '注册令牌已过期'
+    
+    return True, ''
+
+def mark_token_as_used(token):
+    if token in registration_tokens:
+        registration_tokens[token]['used'] = True
+
+def get_client_ip():
+    if request.headers.getlist("X-Forwarded-For"):
+        ip = request.headers.getlist("X-Forwarded-For")[0].split(',')[0].strip()
+    else:
+        ip = request.remote_addr or '127.0.0.1'
+    return ip
+
+def check_ip_rate_limit():
+    ip = get_client_ip()
+    now = datetime.utcnow()
+    hour_ago = now - timedelta(hours=1)
+    max_registrations = get_max_registrations_per_ip()
+    
+    if ip not in ip_registration_counts:
+        ip_registration_counts[ip] = []
+    
+    ip_registration_counts[ip] = [
+        ts for ts in ip_registration_counts[ip] 
+        if ts > hour_ago
+    ]
+    
+    if len(ip_registration_counts[ip]) >= max_registrations:
+        return False, f'同一IP地址每小时最多只能注册{max_registrations}个账号，请稍后再试'
+    
+    return True, ''
+
+def record_registration_attempt(ip, username=None):
+    now = datetime.utcnow()
+    
+    if ip in ip_registration_counts:
+        ip_registration_counts[ip].append(now)
+    else:
+        ip_registration_counts[ip] = [now]
+
+def cleanup_expired_tokens():
+    now = datetime.utcnow()
+    expired_tokens = [
+        token for token, data in registration_tokens.items()
+        if now > data['expires_at']
+    ]
+    for token in expired_tokens:
+        del registration_tokens[token]
 
 USERNAME_PATTERN = re.compile(r'^[a-zA-Z0-9_]{3,20}$')
 STUDENT_ID_PATTERN = re.compile(r'^[0-9]{8,15}$')
@@ -104,6 +196,18 @@ def register():
         return redirect(url_for('dashboard'))
     
     if request.method == 'POST':
+        registration_token = request.form.get('registration_token', '')
+        
+        is_valid, msg = validate_registration_token(registration_token)
+        if not is_valid:
+            flash(msg, 'danger')
+            return redirect(url_for('register'))
+        
+        is_valid, msg = check_ip_rate_limit()
+        if not is_valid:
+            flash(msg, 'danger')
+            return redirect(url_for('register'))
+        
         form_data = {
             'username': request.form.get('username', '').strip(),
             'password': request.form.get('password', ''),
@@ -126,53 +230,80 @@ def register():
         student_id = form_data['student_id'] or None
         phone = form_data['phone'] or None
         
-        existing_user = User.query.filter_by(username=username).first()
-        if existing_user:
-            flash('用户名已存在', 'danger')
-            return redirect(url_for('register'))
+        client_ip = get_client_ip()
         
-        if student_id:
-            existing_student = User.query.filter_by(student_id=student_id).first()
-            if existing_student:
-                flash('该学号已被注册', 'danger')
+        with registration_lock:
+            cleanup_expired_tokens()
+            
+            existing_user = User.query.filter_by(username=username).first()
+            if existing_user:
+                flash('用户名已存在', 'danger')
                 return redirect(url_for('register'))
-        
-        if phone:
-            existing_phone = User.query.filter_by(phone=phone).first()
-            if existing_phone:
-                flash('该手机号已被注册', 'danger')
+            
+            if student_id:
+                existing_student = User.query.filter_by(student_id=student_id).first()
+                if existing_student:
+                    flash('该学号已被注册', 'danger')
+                    return redirect(url_for('register'))
+            
+            if phone:
+                existing_phone = User.query.filter_by(phone=phone).first()
+                if existing_phone:
+                    flash('该手机号已被注册', 'danger')
+                    return redirect(url_for('register'))
+            
+            mark_token_as_used(registration_token)
+            
+            record_registration_attempt(client_ip, username)
+            
+            try:
+                user = User(
+                    username=username,
+                    real_name=real_name,
+                    student_id=student_id,
+                    phone=phone,
+                    role=role,
+                    is_verified=bool(student_id and phone and real_name)
+                )
+                user.set_password(password)
+                
+                db.session.add(user)
+                db.session.commit()
+                
+                app.logger.info(f"User registered successfully: {username} from IP: {client_ip}")
+                
+                flash('注册成功！请登录', 'success')
+                return redirect(url_for('login'))
+                
+            except IntegrityError as e:
+                db.session.rollback()
+                app.logger.error(f"IntegrityError during registration for {username}: {str(e)}")
+                
+                error_msg = '注册失败'
+                if 'username' in str(e).lower() or 'UNIQUE' in str(e):
+                    if 'student_id' in str(e).lower():
+                        error_msg = '该学号已被注册'
+                    elif 'phone' in str(e).lower():
+                        error_msg = '该手机号已被注册'
+                    else:
+                        error_msg = '用户名已存在'
+                
+                flash(error_msg, 'danger')
                 return redirect(url_for('register'))
-        
-        try:
-            user = User(
-                username=username,
-                real_name=real_name,
-                student_id=student_id,
-                phone=phone,
-                role=role,
-                is_verified=bool(student_id and phone and real_name)
-            )
-            user.set_password(password)
-            
-            db.session.add(user)
-            db.session.commit()
-            
-            flash('注册成功！请登录', 'success')
-            return redirect(url_for('login'))
-            
-        except IntegrityError as e:
-            db.session.rollback()
-            app.logger.error(f"IntegrityError during registration: {str(e)}")
-            flash('注册失败，可能是用户名、学号或手机号已被占用', 'danger')
-            return redirect(url_for('register'))
-        except Exception as e:
-            db.session.rollback()
-            app.logger.error(f"Error during registration: {str(e)}")
-            flash('注册失败，请稍后重试', 'danger')
-            return redirect(url_for('register'))
+            except Exception as e:
+                db.session.rollback()
+                app.logger.error(f"Error during registration for {username}: {str(e)}")
+                flash('注册失败，请稍后重试', 'danger')
+                return redirect(url_for('register'))
     
+    cleanup_expired_tokens()
+    
+    registration_token = generate_registration_token()
     min_password_length = app.config.get('MIN_PASSWORD_LENGTH', 6)
-    return render_template('register.html', min_password_length=min_password_length)
+    
+    return render_template('register.html', 
+                         min_password_length=min_password_length,
+                         registration_token=registration_token)
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
