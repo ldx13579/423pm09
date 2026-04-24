@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}登录 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+        <div class="card">
+            <div class="card-header text-center">
+                <h4 class="card-title mb-0">🔐 用户登录</h4>
+            </div>
+            <div class="card-body">
+                <form method="POST" id="loginForm" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    
+                    <div class="mb-3">
+                        <label for="username" class="form-label">用户名</label>
+                        <input type="text" class="form-control" id="username" name="username" 
+                               required minlength="3" maxlength="20">
+                        <div class="invalid-feedback">请输入有效的用户名</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="password" class="form-label">密码</label>
+                        <div class="input-group">
+                            <input type="password" class="form-control" id="password" name="password" required>
+                            <button class="btn btn-outline-secondary" type="button" id="togglePassword">
+                                👁️
+                            </button>
+                        </div>
+                        <div class="invalid-feedback">请输入密码</div>
+                    </div>
+                    
+                    <div id="errorAlert" class="alert alert-danger d-none"></div>
+                    
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg" id="submitBtn">登录</button>
+                    </div>
+                </form>
+            </div>
+            <div class="card-footer text-center">
+                <p class="mb-0">还没有账号？<a href="{{ url_for('register') }}">立即注册</a></p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isSubmitting = false;
+
+document.addEventListener('DOMContentLoaded', function() {
+    const form = document.getElementById('loginForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const errorAlert = document.getElementById('errorAlert');
+    
+    document.getElementById('togglePassword').addEventListener('click', function() {
+        const passwordInput = document.getElementById('password');
+        passwordInput.type = passwordInput.type === 'password' ? 'text' : 'password';
+        this.textContent = passwordInput.type === 'password' ? '👁️' : '🙈';
+    });
+    
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (isSubmitting) {
+            return;
+        }
+        
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        
+        const errors = [];
+        
+        if (!username) {
+            errors.push('请输入用户名');
+        } else if (username.length < 3 || username.length > 20) {
+            errors.push('用户名格式不正确');
+        }
+        
+        if (!password) {
+            errors.push('请输入密码');
+        }
+        
+        if (errors.length > 0) {
+            errorAlert.textContent = errors[0];
+            errorAlert.classList.remove('d-none');
+            return;
+        }
+        
+        errorAlert.classList.add('d-none');
+        
+        isSubmitting = true;
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>登录中...';
+        
+        form.submit();
+    });
+});
+</script>
+{% endblock %}
