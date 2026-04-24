@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}实名认证 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+        <div class="card">
+            <div class="card-header text-center">
+                <h4 class="card-title mb-0">🔐 实名认证</h4>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-warning">
+                    <p class="mb-0">为了保障交易安全，发布订单和接单都需要完成实名认证。</p>
+                </div>
+                
+                <form method="POST">
+                    <div class="mb-3">
+                        <label for="real_name" class="form-label">真实姓名 *</label>
+                        <input type="text" class="form-control" id="real_name" name="real_name" 
+                               value="{{ current_user.real_name or '' }}" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="student_id" class="form-label">学号 *</label>
+                        <input type="text" class="form-control" id="student_id" name="student_id"
+                               value="{{ current_user.student_id or '' }}" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="phone" class="form-label">手机号 *</label>
+                        <input type="tel" class="form-control" id="phone" name="phone" 
+                               value="{{ current_user.phone or '' }}" maxlength="11" required>
+                    </div>
+                    
+                    <div class="alert alert-info">
+                        <small>
+                            🔒 您的个人信息将被严格保护，仅用于身份验证和交易追溯。
+                            学号和手机号将用于验证您的校园身份。
+                        </small>
+                    </div>
+                    
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg">完成认证</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
