@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}我的订单 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">📋 我的订单</h2>
+        <p class="text-muted">查看和管理您的所有订单</p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <form method="GET" class="row g-3">
+            <div class="col-md-4">
+                <label for="role" class="form-label">订单角色</label>
+                <select class="form-select" id="role" name="role">
+                    <option value="all" {% if role == 'all' %}selected{% endif %}>全部</option>
+                    <option value="posted" {% if role == 'posted' %}selected{% endif %}>我发布的</option>
+                    <option value="accepted" {% if role == 'accepted' %}selected{% endif %}>我接的</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label for="status" class="form-label">订单状态</label>
+                <select class="form-select" id="status" name="status">
+                    <option value="all" {% if status_filter == 'all' %}selected{% endif %}>全部状态</option>
+                    <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>待接单</option>
+                    <option value="accepted" {% if status_filter == 'accepted' %}selected{% endif %}>已接单</option>
+                    <option value="picked_up" {% if status_filter == 'picked_up' %}selected{% endif %}>已取件</option>
+                    <option value="in_transit" {% if status_filter == 'in_transit' %}selected{% endif %}>配送中</option>
+                    <option value="delivered" {% if status_filter == 'delivered' %}selected{% endif %}>已送达</option>
+                    <option value="completed" {% if status_filter == 'completed' %}selected{% endif %}>已完成</option>
+                    <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>已取消</option>
+                </select>
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+                <button type="submit" class="btn btn-primary w-100">筛选</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if orders %}
+<div class="table-responsive">
+    <table class="table table-hover">
+        <thead class="table-light">
+            <tr>
+                <th>订单号</th>
+                <th>标题</th>
+                <th>角色</th>
+                <th>取件点</th>
+                <th>酬金</th>
+                <th>状态</th>
+                <th>发布时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for order in orders %}
+            <tr>
+                <td>#{{ order.id }}</td>
+                <td>{{ order.title }}</td>
+                <td>
+                    {% if order.poster_id == current_user.id %}
+                    <span class="badge bg-info">发布者</span>
+                    {% elif order.deliverer_id == current_user.id %}
+                    <span class="badge bg-success">代取者</span>
+                    {% endif %}
+                </td>
+                <td>{{ order.pickup_point }}</td>
+                <td><span class="text-success fw-bold">¥{{ order.reward }}</span></td>
+                <td>
+                    <span class="status-badge status-{{ order.status }}">
+                        {{ order.status | replace('_', ' ') | title }}
+                    </span>
+                </td>
+                <td>{{ order.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>
+                    <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-outline-primary">
+                        查看
+                    </a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="card">
+    <div class="card-body text-center py-5">
+        <h5 class="text-muted">暂无订单</h5>
+        <p class="text-muted mb-0">
+            <a href="{{ url_for('create_order') }}">发布新订单</a> 或 
+            <a href="{{ url_for('pending_orders') }}">浏览可接订单</a>
+        </p>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

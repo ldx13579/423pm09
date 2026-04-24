@@ -1,0 +1,582 @@
+from flask import render_template, request, redirect, url_for, flash, jsonify, session
+from flask_login import login_user, logout_user, login_required, current_user
+from werkzeug.utils import secure_filename
+from datetime import datetime, timedelta
+import os
+from app import app, db
+from models import User, Order, OrderPhoto, OrderStatusHistory, Notification
+from utils import RewardCalculator, NotificationService, CreditSystem
+
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
+
+def allowed_file(filename):
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+@app.route('/')
+def index():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    return render_template('index.html')
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        username = request.form.get('username')
+        password = request.form.get('password')
+        confirm_password = request.form.get('confirm_password')
+        real_name = request.form.get('real_name')
+        student_id = request.form.get('student_id')
+        phone = request.form.get('phone')
+        role = request.form.get('role', 'user')
+        
+        if password != confirm_password:
+            flash('两次输入的密码不一致', 'danger')
+            return redirect(url_for('register'))
+        
+        if User.query.filter_by(username=username).first():
+            flash('用户名已存在', 'danger')
+            return redirect(url_for('register'))
+        
+        if student_id and User.query.filter_by(student_id=student_id).first():
+            flash('该学号已被注册', 'danger')
+            return redirect(url_for('register'))
+        
+        if phone and User.query.filter_by(phone=phone).first():
+            flash('该手机号已被注册', 'danger')
+            return redirect(url_for('register'))
+        
+        user = User(
+            username=username,
+            real_name=real_name,
+            student_id=student_id,
+            phone=phone,
+            role=role,
+            is_verified=bool(student_id and phone and real_name)
+        )
+        user.set_password(password)
+        
+        db.session.add(user)
+        db.session.commit()
+        
+        flash('注册成功！请登录', 'success')
+        return redirect(url_for('login'))
+    
+    return render_template('register.html')
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        username = request.form.get('username')
+        password = request.form.get('password')
+        
+        user = User.query.filter_by(username=username).first()
+        
+        if user and user.check_password(password):
+            login_user(user)
+            flash('登录成功！', 'success')
+            
+            next_page = request.args.get('next')
+            return redirect(next_page or url_for('dashboard'))
+        else:
+            flash('用户名或密码错误', 'danger')
+    
+    return render_template('login.html')
+
+@app.route('/logout')
+@login_required
+def logout():
+    logout_user()
+    flash('已退出登录', 'info')
+    return redirect(url_for('index'))
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    my_posted_orders = Order.query.filter_by(
+        poster_id=current_user.id
+    ).order_by(Order.created_at.desc()).limit(5).all()
+    
+    my_accepted_orders = Order.query.filter_by(
+        deliverer_id=current_user.id
+    ).order_by(Order.created_at.desc()).limit(5).all()
+    
+    pending_orders = Order.query.filter_by(
+        status='pending'
+    ).order_by(Order.created_at.desc()).limit(10).all()
+    
+    unread_count = NotificationService.get_unread_count(current_user.id)
+    
+    return render_template('dashboard.html',
+                         my_posted_orders=my_posted_orders,
+                         my_accepted_orders=my_accepted_orders,
+                         pending_orders=pending_orders,
+                         unread_count=unread_count)
+
+@app.route('/verify', methods=['GET', 'POST'])
+@login_required
+def verify():
+    if current_user.is_verified:
+        flash('您已完成实名认证', 'info')
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        real_name = request.form.get('real_name')
+        student_id = request.form.get('student_id')
+        phone = request.form.get('phone')
+        
+        if not all([real_name, student_id, phone]):
+            flash('请填写完整的实名认证信息', 'danger')
+            return redirect(url_for('verify'))
+        
+        if User.query.filter(User.student_id == student_id, User.id != current_user.id).first():
+            flash('该学号已被其他用户绑定', 'danger')
+            return redirect(url_for('verify'))
+        
+        if User.query.filter(User.phone == phone, User.id != current_user.id).first():
+            flash('该手机号已被其他用户绑定', 'danger')
+            return redirect(url_for('verify'))
+        
+        current_user.real_name = real_name
+        current_user.student_id = student_id
+        current_user.phone = phone
+        current_user.is_verified = True
+        
+        db.session.commit()
+        
+        flash('实名认证成功！', 'success')
+        return redirect(url_for('dashboard'))
+    
+    return render_template('verify.html')
+
+@app.route('/calculate_reward', methods=['POST'])
+def calculate_reward():
+    data = request.get_json()
+    
+    pickup_lat = data.get('pickup_latitude')
+    pickup_lon = data.get('pickup_longitude')
+    delivery_lat = data.get('delivery_latitude')
+    delivery_lon = data.get('delivery_longitude')
+    package_size = data.get('package_size', 'small')
+    package_weight = data.get('package_weight', 0.5)
+    
+    suggested_reward = RewardCalculator.calculate_suggested_reward(
+        pickup_lat=pickup_lat,
+        pickup_lon=pickup_lon,
+        delivery_lat=delivery_lat,
+        delivery_lon=delivery_lon,
+        package_size=package_size,
+        package_weight=float(package_weight)
+    )
+    
+    return jsonify({
+        'success': True,
+        'suggested_reward': suggested_reward,
+        'min_reward': round(suggested_reward * 0.7, 2),
+        'max_reward': round(suggested_reward * 1.5, 2)
+    })
+
+@app.route('/order/create', methods=['GET', 'POST'])
+@login_required
+def create_order():
+    if not current_user.is_verified:
+        flash('请先完成实名认证', 'warning')
+        return redirect(url_for('verify'))
+    
+    if request.method == 'POST':
+        title = request.form.get('title')
+        description = request.form.get('description')
+        pickup_point = request.form.get('pickup_point')
+        pickup_latitude = request.form.get('pickup_latitude', type=float)
+        pickup_longitude = request.form.get('pickup_longitude', type=float)
+        delivery_address = request.form.get('delivery_address')
+        delivery_latitude = request.form.get('delivery_latitude', type=float)
+        delivery_longitude = request.form.get('delivery_longitude', type=float)
+        tracking_number = request.form.get('tracking_number')
+        package_size = request.form.get('package_size', 'small')
+        package_weight = request.form.get('package_weight', 0.5, type=float)
+        reward = request.form.get('reward', type=float)
+        expected_delivery_time = request.form.get('expected_delivery_time')
+        
+        suggested_reward = RewardCalculator.calculate_suggested_reward(
+            pickup_lat=pickup_latitude,
+            pickup_lon=pickup_longitude,
+            delivery_lat=delivery_latitude,
+            delivery_lon=delivery_longitude,
+            package_size=package_size,
+            package_weight=package_weight
+        )
+        
+        is_valid, message = RewardCalculator.validate_reward(reward, suggested_reward)
+        if not is_valid:
+            flash(message, 'danger')
+            return redirect(url_for('create_order'))
+        
+        expected_dt = None
+        if expected_delivery_time:
+            try:
+                expected_dt = datetime.fromisoformat(expected_delivery_time)
+            except:
+                pass
+        
+        order = Order(
+            title=title,
+            description=description,
+            pickup_point=pickup_point,
+            pickup_latitude=pickup_latitude,
+            pickup_longitude=pickup_longitude,
+            delivery_address=delivery_address,
+            delivery_latitude=delivery_latitude,
+            delivery_longitude=delivery_longitude,
+            tracking_number=tracking_number,
+            package_size=package_size,
+            package_weight=package_weight,
+            reward=reward,
+            suggested_reward=suggested_reward,
+            poster_id=current_user.id,
+            expected_delivery_time=expected_dt
+        )
+        
+        order.add_status_history('pending', current_user.id, '订单已创建')
+        
+        db.session.add(order)
+        db.session.commit()
+        
+        flash('订单发布成功！', 'success')
+        return redirect(url_for('order_detail', order_id=order.id))
+    
+    return render_template('create_order.html')
+
+@app.route('/order/<int:order_id>')
+def order_detail(order_id):
+    order = Order.query.get_or_404(order_id)
+    photos = order.photos.all()
+    status_history = order.status_history.all()
+    
+    return render_template('order_detail.html',
+                         order=order,
+                         photos=photos,
+                         status_history=status_history)
+
+@app.route('/orders/pending')
+def pending_orders():
+    page = request.args.get('page', 1, type=int)
+    per_page = 10
+    
+    orders = Order.query.filter_by(
+        status='pending',
+        is_locked=False
+    ).order_by(Order.created_at.desc()).paginate(page=page, per_page=per_page)
+    
+    return render_template('pending_orders.html', orders=orders)
+
+@app.route('/order/<int:order_id>/accept', methods=['POST'])
+@login_required
+def accept_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.status != 'pending' or order.is_locked:
+        flash('该订单不可接受', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.poster_id == current_user.id:
+        flash('不能接受自己发布的订单', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    can_accept, message = CreditSystem.can_accept_order(current_user)
+    if not can_accept:
+        flash(message, 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    order.status = 'accepted'
+    order.is_locked = True
+    order.deliverer_id = current_user.id
+    order.accepted_at = datetime.utcnow()
+    
+    order.add_status_history('accepted', current_user.id, '订单已被接受')
+    
+    db.session.commit()
+    
+    NotificationService.notify_order_accepted(order)
+    
+    flash('成功接单！请尽快取件', 'success')
+    return redirect(url_for('order_detail', order_id=order_id))
+
+@app.route('/order/<int:order_id>/pickup', methods=['GET', 'POST'])
+@login_required
+def pickup_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.deliverer_id != current_user.id:
+        flash('您不是该订单的代取者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status != 'accepted':
+        flash('该订单不在可取件状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if request.method == 'POST':
+        if 'photo' not in request.files:
+            flash('请上传取件照片', 'danger')
+            return redirect(request.url)
+        
+        photo = request.files['photo']
+        
+        if photo.filename == '':
+            flash('请选择照片文件', 'danger')
+            return redirect(request.url)
+        
+        if photo and allowed_file(photo.filename):
+            filename = secure_filename(f'pickup_{order_id}_{datetime.utcnow().timestamp()}.{photo.filename.rsplit(".", 1)[1].lower()}')
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            photo.save(filepath)
+            
+            order_photo = OrderPhoto(
+                order_id=order.id,
+                photo_type='pickup',
+                file_path=filepath,
+                uploaded_by=current_user.id
+            )
+            db.session.add(order_photo)
+            
+            order.status = 'picked_up'
+            order.picked_up_at = datetime.utcnow()
+            
+            order.add_status_history('picked_up', current_user.id, '已取件，照片已上传')
+            
+            db.session.commit()
+            
+            NotificationService.notify_order_picked_up(order)
+            
+            flash('取件成功！照片已上传作为凭证', 'success')
+            return redirect(url_for('order_detail', order_id=order_id))
+    
+    return render_template('pickup_order.html', order=order)
+
+@app.route('/order/<int:order_id>/in_transit', methods=['POST'])
+@login_required
+def in_transit_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.deliverer_id != current_user.id:
+        flash('您不是该订单的代取者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status != 'picked_up':
+        flash('该订单不在可操作状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    order.status = 'in_transit'
+    order.add_status_history('in_transit', current_user.id, '正在配送中')
+    
+    db.session.commit()
+    
+    flash('订单状态已更新为配送中', 'success')
+    return redirect(url_for('order_detail', order_id=order_id))
+
+@app.route('/order/<int:order_id>/deliver', methods=['GET', 'POST'])
+@login_required
+def deliver_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.deliverer_id != current_user.id:
+        flash('您不是该订单的代取者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status not in ['picked_up', 'in_transit']:
+        flash('该订单不在可配送状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if request.method == 'POST':
+        if 'photo' not in request.files:
+            flash('请上传送达照片', 'danger')
+            return redirect(request.url)
+        
+        photo = request.files['photo']
+        
+        if photo.filename == '':
+            flash('请选择照片文件', 'danger')
+            return redirect(request.url)
+        
+        if photo and allowed_file(photo.filename):
+            filename = secure_filename(f'delivery_{order_id}_{datetime.utcnow().timestamp()}.{photo.filename.rsplit(".", 1)[1].lower()}')
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            photo.save(filepath)
+            
+            order_photo = OrderPhoto(
+                order_id=order.id,
+                photo_type='delivery',
+                file_path=filepath,
+                uploaded_by=current_user.id
+            )
+            db.session.add(order_photo)
+            
+            order.status = 'delivered'
+            order.delivered_at = datetime.utcnow()
+            
+            order.add_status_history('delivered', current_user.id, '已送达，照片已上传')
+            
+            db.session.commit()
+            
+            NotificationService.notify_order_delivered(order)
+            
+            flash('送达成功！等待发布者确认', 'success')
+            return redirect(url_for('order_detail', order_id=order_id))
+    
+    return render_template('deliver_order.html', order=order)
+
+@app.route('/order/<int:order_id>/complete', methods=['GET', 'POST'])
+@login_required
+def complete_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.poster_id != current_user.id:
+        flash('您不是该订单的发布者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status != 'delivered':
+        flash('该订单不在可完成状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if request.method == 'POST':
+        rating = request.form.get('rating', type=int)
+        comment = request.form.get('comment')
+        
+        order.status = 'completed'
+        order.completed_at = datetime.utcnow()
+        order.rating = rating
+        order.comment = comment
+        
+        order.add_status_history('completed', current_user.id, '订单已完成')
+        
+        if order.deliverer:
+            is_on_time = True
+            if order.expected_delivery_time and order.delivered_at:
+                is_on_time = order.delivered_at <= order.expected_delivery_time
+            
+            CreditSystem.update_deliverer_stats(
+                deliverer=order.deliverer,
+                order=order,
+                is_on_time=is_on_time,
+                rating=rating
+            )
+        
+        db.session.commit()
+        
+        NotificationService.notify_order_completed(order)
+        
+        flash('订单已完成！感谢您的评价', 'success')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    return render_template('complete_order.html', order=order)
+
+@app.route('/order/<int:order_id>/cancel', methods=['POST'])
+@login_required
+def cancel_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    cancelled_by = None
+    
+    if order.poster_id == current_user.id:
+        if order.status not in ['pending', 'accepted']:
+            flash('该订单不可取消', 'danger')
+            return redirect(url_for('order_detail', order_id=order_id))
+        cancelled_by = 'poster'
+        
+        if order.status == 'accepted' and order.deliverer:
+            CreditSystem.calculate_penalty(current_user, 'cancelled_accepted')
+    
+    elif order.deliverer_id == current_user.id:
+        if order.status != 'accepted':
+            flash('该订单不可取消', 'danger')
+            return redirect(url_for('order_detail', order_id=order_id))
+        cancelled_by = 'deliverer'
+        
+        CreditSystem.calculate_penalty(current_user, 'cancelled_accepted')
+    
+    else:
+        flash('您没有权限取消该订单', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    order.status = 'cancelled'
+    order.is_locked = False
+    order.add_status_history('cancelled', current_user.id, f'订单已由{cancelled_by}取消')
+    
+    db.session.commit()
+    
+    NotificationService.notify_order_cancelled(order, cancelled_by)
+    
+    flash('订单已取消', 'success')
+    return redirect(url_for('dashboard'))
+
+@app.route('/my_orders')
+@login_required
+def my_orders():
+    status_filter = request.args.get('status', 'all')
+    role = request.args.get('role', 'all')
+    
+    query = Order.query
+    
+    if role == 'posted':
+        query = query.filter(Order.poster_id == current_user.id)
+    elif role == 'accepted':
+        query = query.filter(Order.deliverer_id == current_user.id)
+    else:
+        query = query.filter(
+            (Order.poster_id == current_user.id) | (Order.deliverer_id == current_user.id)
+        )
+    
+    if status_filter != 'all':
+        query = query.filter(Order.status == status_filter)
+    
+    orders = query.order_by(Order.created_at.desc()).all()
+    
+    return render_template('my_orders.html', orders=orders, status_filter=status_filter, role=role)
+
+@app.route('/notifications')
+@login_required
+def notifications():
+    notifications = Notification.query.filter_by(
+        user_id=current_user.id
+    ).order_by(Notification.created_at.desc()).all()
+    
+    for notification in notifications:
+        notification.is_read = True
+    db.session.commit()
+    
+    return render_template('notifications.html', notifications=notifications)
+
+@app.route('/profile')
+@login_required
+def profile():
+    return render_template('profile.html')
+
+@app.route('/api/orders/<int:order_id>/status')
+def api_order_status(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    status_history = [
+        {
+            'status': h.status,
+            'timestamp': h.timestamp.isoformat(),
+            'note': h.note
+        } for h in order.status_history
+    ]
+    
+    return jsonify({
+        'order_id': order.id,
+        'current_status': order.status,
+        'status_history': status_history,
+        'timestamps': {
+            'created_at': order.created_at.isoformat() if order.created_at else None,
+            'accepted_at': order.accepted_at.isoformat() if order.accepted_at else None,
+            'picked_up_at': order.picked_up_at.isoformat() if order.picked_up_at else None,
+            'delivered_at': order.delivered_at.isoformat() if order.delivered_at else None,
+            'completed_at': order.completed_at.isoformat() if order.completed_at else None
+        }
+    })

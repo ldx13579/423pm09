@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+
+{% block title %}订单详情 #{{ order.id }} - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h4 class="card-title mb-0">📦 订单详情 #{{ order.id }}</h4>
+                <span class="status-badge status-{{ order.status }} fs-6">
+                    {{ order.status | replace('_', ' ') | title }}
+                </span>
+            </div>
+            <div class="card-body">
+                <h5 class="mb-3">{{ order.title }}</h5>
+                
+                {% if order.description %}
+                <p class="text-muted mb-4">{{ order.description }}</p>
+                {% endif %}
+                
+                <div class="row mb-4">
+                    <div class="col-md-6">
+                        <h6 class="text-muted mb-2">📍 取件信息</h6>
+                        <p class="mb-1"><strong>取件点：</strong>{{ order.pickup_point }}</p>
+                        <p class="mb-1"><strong>快递单号：</strong>{{ order.tracking_number }}</p>
+                        <p class="mb-0">
+                            <strong>包裹信息：</strong>
+                            <span class="badge bg-secondary">{{ order.package_size }}</span>
+                            {{ order.package_weight }} kg
+                        </p>
+                    </div>
+                    <div class="col-md-6">
+                        <h6 class="text-muted mb-2">🏠 送达信息</h6>
+                        <p class="mb-1"><strong>送达地址：</strong>{{ order.delivery_address }}</p>
+                        {% if order.expected_delivery_time %}
+                        <p class="mb-0">
+                            <strong>期望送达：</strong>{{ order.expected_delivery_time.strftime('%Y-%m-%d %H:%M') }}
+                        </p>
+                        {% endif %}
+                    </div>
+                </div>
+                
+                <div class="row mb-4">
+                    <div class="col-md-6">
+                        <h6 class="text-muted mb-2">👤 发布者</h6>
+                        <p class="mb-1">
+                            <strong>{{ order.poster.username }}</strong>
+                            {% if order.poster.is_verified %}
+                            <span class="badge bg-success ms-1">已认证</span>
+                            {% endif %}
+                        </p>
+                        {% if order.poster.is_verified %}
+                        <p class="text-muted small mb-0">
+                            信用分: {{ order.poster.credit_score | round(1) }} | 
+                            完成订单: {{ order.poster.completed_orders }}
+                        </p>
+                        {% endif %}
+                    </div>
+                    {% if order.deliverer %}
+                    <div class="col-md-6">
+                        <h6 class="text-muted mb-2">🚚 代取者</h6>
+                        <p class="mb-1">
+                            <strong>{{ order.deliverer.username }}</strong>
+                            {% if order.deliverer.is_verified %}
+                            <span class="badge bg-success ms-1">已认证</span>
+                            {% endif %}
+                        </p>
+                        {% if order.deliverer.is_verified %}
+                        <p class="text-muted small mb-0">
+                            信用分: {{ order.deliverer.credit_score | round(1) }} | 
+                            好评率: {{ order.deliverer.average_rating | round(1) }}
+                        </p>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+                
+                <div class="card bg-light mb-4">
+                    <div class="card-body">
+                        <div class="row text-center">
+                            <div class="col-3">
+                                <h5 class="text-primary">¥{{ order.reward }}</h5>
+                                <p class="text-muted small mb-0">酬金</p>
+                            </div>
+                            <div class="col-3">
+                                <h5>¥{{ order.suggested_reward or '--' }}</h5>
+                                <p class="text-muted small mb-0">建议酬金</p>
+                            </div>
+                            <div class="col-3">
+                                <h5>{{ order.created_at.strftime('%m-%d %H:%M') }}</h5>
+                                <p class="text-muted small mb-0">发布时间</p>
+                            </div>
+                            <div class="col-3">
+                                {% if order.rating %}
+                                <h5 class="text-warning">{{ order.rating }} ⭐</h5>
+                                {% else %}
+                                <h5>--</h5>
+                                {% endif %}
+                                <p class="text-muted small mb-0">评价</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="d-flex gap-2">
+                    {% if order.status == 'pending' and not order.is_locked %}
+                        {% if current_user.is_authenticated and order.poster_id != current_user.id %}
+                        <form method="POST" action="{{ url_for('accept_order', order_id=order.id) }}">
+                            <button type="submit" class="btn btn-success" onclick="return confirm('确定要接单吗？')">
+                                🎯 立即接单
+                            </button>
+                        </form>
+                        {% endif %}
+                        
+                        {% if current_user.is_authenticated and order.poster_id == current_user.id %}
+                        <form method="POST" action="{{ url_for('cancel_order', order_id=order.id) }}" 
+                              onsubmit="return confirm('确定要取消订单吗？')">
+                            <button type="submit" class="btn btn-danger">❌ 取消订单</button>
+                        </form>
+                        {% endif %}
+                    {% endif %}
+                    
+                    {% if order.status == 'accepted' and order.deliverer_id == current_user.id %}
+                    <a href="{{ url_for('pickup_order', order_id=order.id) }}" class="btn btn-primary">
+                        📸 取件并上传照片
+                    </a>
+                    <form method="POST" action="{{ url_for('cancel_order', order_id=order.id) }}" 
+                          class="d-inline" onsubmit="return confirm('确定要取消订单吗？这会影响您的信用分。')">
+                        <button type="submit" class="btn btn-outline-danger">❌ 取消订单</button>
+                    </form>
+                    {% endif %}
+                    
+                    {% if order.status == 'picked_up' and order.deliverer_id == current_user.id %}
+                    <form method="POST" action="{{ url_for('in_transit_order', order_id=order.id) }}" class="d-inline">
+                        <button type="submit" class="btn btn-info">🚚 标记为配送中</button>
+                    </form>
+                    {% endif %}
+                    
+                    {% if order.status in ['picked_up', 'in_transit'] and order.deliverer_id == current_user.id %}
+                    <a href="{{ url_for('deliver_order', order_id=order.id) }}" class="btn btn-success">
+                        ✅ 送达并上传照片
+                    </a>
+                    {% endif %}
+                    
+                    {% if order.status == 'delivered' and order.poster_id == current_user.id %}
+                    <a href="{{ url_for('complete_order', order_id=order.id) }}" class="btn btn-success">
+                        ✅ 确认收货并评价
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        
+        {% if photos %}
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="card-title mb-0">📸 凭证照片</h5>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    {% for photo in photos %}
+                    <div class="col-md-4 mb-3">
+                        <div class="card">
+                            <div class="card-header py-2">
+                                <small class="text-muted">
+                                    {% if photo.photo_type == 'pickup' %}取件照片{% else %}送达照片{% endif %}
+                                </small>
+                            </div>
+                            <div class="card-body text-center p-2">
+                                <img src="{{ url_for('static', filename=photo.file_path.replace('uploads/', '')) }}" 
+                                     class="img-fluid photo-thumbnail" 
+                                     alt="{{ photo.photo_type }}">
+                            </div>
+                            <div class="card-footer py-1">
+                                <small class="text-muted">{{ photo.uploaded_at.strftime('%Y-%m-%d %H:%M') }}</small>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        
+        {% if order.rating %}
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">⭐ 订单评价</h5>
+            </div>
+            <div class="card-body">
+                <div class="d-flex align-items-center mb-2">
+                    <span class="text-warning fs-4 me-2">
+                        {% for i in range(order.rating) %}⭐{% endfor %}
+                        {% for i in range(5 - order.rating) %}☆{% endfor %}
+                    </span>
+                    <span class="text-muted">{{ order.rating }} 分</span>
+                </div>
+                {% if order.comment %}
+                <p class="mb-0">{{ order.comment }}</p>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    
+    <div class="col-lg-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">📊 订单状态跟踪</h5>
+            </div>
+            <div class="card-body">
+                <div class="timeline">
+                    {% for history in status_history | reverse %}
+                    <div class="timeline-item">
+                        <div class="d-flex justify-content-between">
+                            <strong>{{ history.status | replace('_', ' ') | title }}</strong>
+                            <small class="text-muted">{{ history.timestamp.strftime('%m-%d %H:%M') }}</small>
+                        </div>
+                        {% if history.note %}
+                        <p class="text-muted small mb-0">{{ history.note }}</p>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        
+        <div class="card mt-4">
+            <div class="card-header">
+                <h5 class="card-title mb-0">⏰ 时间线</h5>
+            </div>
+            <div class="card-body">
+                <ul class="list-unstyled">
+                    <li class="mb-2">
+                        <small class="text-muted">发布时间</small><br>
+                        {{ order.created_at.strftime('%Y-%m-%d %H:%M') }}
+                    </li>
+                    {% if order.accepted_at %}
+                    <li class="mb-2">
+                        <small class="text-muted">接单时间</small><br>
+                        {{ order.accepted_at.strftime('%Y-%m-%d %H:%M') }}
+                    </li>
+                    {% endif %}
+                    {% if order.picked_up_at %}
+                    <li class="mb-2">
+                        <small class="text-muted">取件时间</small><br>
+                        {{ order.picked_up_at.strftime('%Y-%m-%d %H:%M') }}
+                    </li>
+                    {% endif %}
+                    {% if order.delivered_at %}
+                    <li class="mb-2">
+                        <small class="text-muted">送达时间</small><br>
+                        {{ order.delivered_at.strftime('%Y-%m-%d %H:%M') }}
+                    </li>
+                    {% endif %}
+                    {% if order.completed_at %}
+                    <li class="mb-2">
+                        <small class="text-muted">完成时间</small><br>
+                        {{ order.completed_at.strftime('%Y-%m-%d %H:%M') }}
+                    </li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
