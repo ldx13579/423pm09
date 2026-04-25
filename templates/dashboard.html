@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+
+{% block title %}控制台 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">👋 欢迎回来, {{ current_user.username }}！</h2>
+        <p class="text-muted">
+            {% if current_user.is_verified %}
+            <span class="badge bg-success">已认证</span>
+            {% else %}
+            <span class="badge bg-warning">未认证</span> - 
+            <a href="{{ url_for('verify') }}">立即完成实名认证</a>
+            {% endif %}
+            |
+            信用分: <span class="text-primary fw-bold">{{ current_user.credit_score | round(1) }}</span>
+        </p>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-4 mb-4">
+        <div class="card h-100">
+            <div class="card-header">
+                📊 个人统计
+            </div>
+            <div class="card-body">
+                <div class="text-center mb-4">
+                    <div class="credit-score">{{ current_user.credit_score | round(1) }}</div>
+                    <p class="text-muted">信用分</p>
+                </div>
+                <div class="row text-center">
+                    <div class="col-6">
+                        <h5>{{ current_user.total_orders }}</h5>
+                        <p class="text-muted small">总接单量</p>
+                    </div>
+                    <div class="col-6">
+                        <h5>{{ current_user.completed_orders }}</h5>
+                        <p class="text-muted small">完成量</p>
+                    </div>
+                </div>
+                {% if current_user.total_orders > 0 %}
+                <hr>
+                <div class="row text-center">
+                    <div class="col-6">
+                        <h5>
+                            {% if current_user.completed_orders > 0 %}
+                            {{ "%.1f"|format((current_user.on_time_orders / current_user.completed_orders) * 100) }}%
+                            {% else %}
+                            --
+                            {% endif %}
+                        </h5>
+                        <p class="text-muted small">准时率</p>
+                    </div>
+                    <div class="col-6">
+                        <h5>{{ "%.1f"|format(current_user.average_rating) }}</h5>
+                        <p class="text-muted small">好评率</p>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>📋 快捷操作</span>
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-6 col-md-3">
+                        <a href="{{ url_for('create_order') }}" class="btn btn-outline-primary w-100 py-3">
+                            <div class="fs-2 mb-1">📦</div>
+                            <span>发布订单</span>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <a href="{{ url_for('pending_orders') }}" class="btn btn-outline-success w-100 py-3">
+                            <div class="fs-2 mb-1">🔍</div>
+                            <span>查看订单</span>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <a href="{{ url_for('my_orders') }}" class="btn btn-outline-info w-100 py-3">
+                            <div class="fs-2 mb-1">📝</div>
+                            <span>我的订单</span>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <a href="{{ url_for('notifications') }}" class="btn btn-outline-warning w-100 py-3">
+                            <div class="fs-2 mb-1">🔔</div>
+                            <span>通知中心</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-4">
+    <div class="col-md-6 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>📤 我发布的订单</span>
+                <a href="{{ url_for('my_orders', role='posted') }}" class="btn btn-sm btn-outline-primary">查看全部</a>
+            </div>
+            <div class="card-body">
+                {% if my_posted_orders %}
+                {% for order in my_posted_orders %}
+                <div class="border-bottom pb-2 mb-2">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <a href="{{ url_for('order_detail', order_id=order.id) }}" class="text-decoration-none">
+                                <h6 class="mb-1">{{ order.title }}</h6>
+                            </a>
+                            <p class="text-muted small mb-1">
+                                取件: {{ order.pickup_point }} → {{ order.tracking_number }}
+                            </p>
+                        </div>
+                        <span class="status-badge status-{{ order.status }}">
+                            {{ order.status | replace('_', ' ') }}
+                        </span>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <small class="text-muted">酬金: ¥{{ order.reward }}</small>
+                        <small class="text-muted">{{ order.created_at.strftime('%m-%d %H:%M') }}</small>
+                    </div>
+                </div>
+                {% endfor %}
+                {% else %}
+                <p class="text-muted text-center py-3">暂无订单</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>📥 我接的订单</span>
+                <a href="{{ url_for('my_orders', role='accepted') }}" class="btn btn-sm btn-outline-primary">查看全部</a>
+            </div>
+            <div class="card-body">
+                {% if my_accepted_orders %}
+                {% for order in my_accepted_orders %}
+                <div class="border-bottom pb-2 mb-2">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <a href="{{ url_for('order_detail', order_id=order.id) }}" class="text-decoration-none">
+                                <h6 class="mb-1">{{ order.title }}</h6>
+                            </a>
+                            <p class="text-muted small mb-1">
+                                发布者: {{ order.poster.username if order.poster else '未知' }}
+                            </p>
+                        </div>
+                        <span class="status-badge status-{{ order.status }}">
+                            {{ order.status | replace('_', ' ') }}
+                        </span>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <small class="text-muted">酬金: ¥{{ order.reward }}</small>
+                        <small class="text-muted">{{ order.created_at.strftime('%m-%d %H:%M') }}</small>
+                    </div>
+                </div>
+                {% endfor %}
+                {% else %}
+                <p class="text-muted text-center py-3">暂无订单</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>🔥 最近待接订单</span>
+                <a href="{{ url_for('pending_orders') }}" class="btn btn-sm btn-outline-primary">查看更多</a>
+            </div>
+            <div class="card-body">
+                {% if pending_orders %}
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>订单标题</th>
+                                <th>取件点</th>
+                                <th>快递单号</th>
+                                <th>包裹大小</th>
+                                <th>酬金</th>
+                                <th>发布时间</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for order in pending_orders %}
+                            <tr>
+                                <td><a href="{{ url_for('order_detail', order_id=order.id) }}">{{ order.title }}</a></td>
+                                <td>{{ order.pickup_point }}</td>
+                                <td>{{ order.tracking_number }}</td>
+                                <td><span class="badge bg-secondary">{{ order.package_size }}</span></td>
+                                <td><span class="text-success fw-bold">¥{{ order.reward }}</span></td>
+                                <td>{{ order.created_at.strftime('%m-%d %H:%M') }}</td>
+                                <td>
+                                    <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-sm btn-outline-primary">查看</a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="text-muted text-center py-3">暂无可接单</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

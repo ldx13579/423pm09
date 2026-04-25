@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{% block title %}首页 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row align-items-center min-vh-75">
+    <div class="col-lg-6 mb-5">
+        <h1 class="display-4 fw-bold mb-4">校园快递代取</h1>
+        <p class="lead text-muted mb-4">
+            没时间取快递？让我们帮你！安全、便捷、高效的校园快递代取服务。
+            实名认证、信用体系、全程跟踪，让你放心托付。
+        </p>
+        <div class="d-flex gap-3">
+            {% if not current_user.is_authenticated %}
+            <a href="{{ url_for('register') }}" class="btn btn-primary btn-lg">立即注册</a>
+            <a href="{{ url_for('login') }}" class="btn btn-outline-primary btn-lg">登录账号</a>
+            {% else %}
+            <a href="{{ url_for('create_order') }}" class="btn btn-primary btn-lg">发布订单</a>
+            <a href="{{ url_for('pending_orders') }}" class="btn btn-outline-primary btn-lg">查看待接订单</a>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">✨ 系统特色</h5>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">🔒</span>
+                            <div>
+                                <h6>实名认证</h6>
+                                <p class="text-muted small mb-0">绑定学号和手机号，确保双方身份可追溯</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">📸</span>
+                            <div>
+                                <h6>照片凭证</h6>
+                                <p class="text-muted small mb-0">取件、送达拍照上传，包裹完好有保障</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">💰</span>
+                            <div>
+                                <h6>智能定价</h6>
+                                <p class="text-muted small mb-0">按距离和包裹大小自动计算建议酬金</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">📍</span>
+                            <div>
+                                <h6>实时跟踪</h6>
+                                <p class="text-muted small mb-0">取件、在途、送达，全程透明跟踪</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">⭐</span>
+                            <div>
+                                <h6>信用体系</h6>
+                                <p class="text-muted small mb-0">接单量、准时率、好评率生成信用分</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <div class="d-flex align-items-start">
+                            <span class="fs-3 me-3">🔔</span>
+                            <div>
+                                <h6>状态推送</h6>
+                                <p class="text-muted small mb-0">订单状态实时推送，不错过任何消息</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-5">
+    <div class="col-12">
+        <h2 class="text-center mb-4">🚀 如何使用</h2>
+        <div class="row">
+            <div class="col-md-4 text-center mb-4">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <span class="display-4">1️⃣</span>
+                        <h5 class="mt-3">注册登录</h5>
+                        <p class="text-muted">完成实名认证，绑定学号和手机号</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4 text-center mb-4">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <span class="display-4">2️⃣</span>
+                        <h5 class="mt-3">发布/接单</h5>
+                        <p class="text-muted">发布订单填写取件信息，或抢单成为代取者</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4 text-center mb-4">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <span class="display-4">3️⃣</span>
+                        <h5 class="mt-3">完成交易</h5>
+                        <p class="text-muted">取件拍照、送达确认，双方评价完成订单</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

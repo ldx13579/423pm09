@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}通知中心 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">🔔 通知中心</h2>
+        <p class="text-muted">查看您的所有通知消息</p>
+    </div>
+</div>
+
+{% if notifications %}
+<div class="list-group">
+    {% for notification in notifications %}
+    <div class="list-group-item list-group-item-action 
+                {% if not notification.is_read %}bg-light{% endif %}
+                {% if notification.notification_type == 'success' %}border-start border-success border-4{% endif %}
+                {% if notification.notification_type == 'warning' %}border-start border-warning border-4{% endif %}
+                {% if notification.notification_type == 'error' %}border-start border-danger border-4{% endif %}
+                {% if notification.notification_type == 'info' %}border-start border-primary border-4{% endif %}">
+        <div class="d-flex w-100 justify-content-between">
+            <h6 class="mb-1">
+                {% if notification.notification_type == 'success' %}✅{% endif %}
+                {% if notification.notification_type == 'warning' %}⚠️{% endif %}
+                {% if notification.notification_type == 'error' %}❌{% endif %}
+                {% if notification.notification_type == 'info' %}ℹ️{% endif %}
+                {{ notification.title }}
+            </h6>
+            <small class="text-muted">{{ notification.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+        </div>
+        <p class="mb-1">{{ notification.message }}</p>
+        {% if notification.order_id %}
+        <small class="text-muted">
+            <a href="{{ url_for('order_detail', order_id=notification.order_id) }}">查看相关订单</a>
+        </small>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="card">
+    <div class="card-body text-center py-5">
+        <h5 class="text-muted">暂无通知</h5>
+        <p class="text-muted">您目前没有任何通知消息</p>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

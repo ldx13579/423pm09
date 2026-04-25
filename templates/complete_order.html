@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}确认收货 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="card-title mb-0">✅ 确认收货并评价</h4>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info">
+                    <p class="mb-0">
+                        <strong>订单信息：</strong>{{ order.title }} (#{{ order.id }})
+                    </p>
+                    <p class="mb-0 mt-1">
+                        <strong>代取者：</strong>{{ order.deliverer.username if order.deliverer else '未知' }}
+                    </p>
+                    <p class="mb-0 mt-1">
+                        <strong>酬金：</strong>¥{{ order.reward }}
+                    </p>
+                </div>
+                
+                <form method="POST">
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">⭐ 服务评分</label>
+                        <div class="d-flex gap-2">
+                            {% for i in range(1, 6) %}
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="rating" 
+                                       id="rating{{ i }}" value="{{ i }}" {% if i == 5 %}checked{% endif %}>
+                                <label class="form-check-label fs-4" for="rating{{ i }}">
+                                    {% for j in range(i) %}⭐{% endfor %}
+                                </label>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <div class="form-text">
+                            5星：非常满意 | 4星：满意 | 3星：一般 | 2星：不满意 | 1星：非常不满意
+                        </div>
+                    </div>
+                    
+                    <div class="mb-4">
+                        <label for="comment" class="form-label fw-bold">💬 评价内容 (可选)</label>
+                        <textarea class="form-control" id="comment" name="comment" rows="3"
+                                  placeholder="请分享您的体验，帮助其他用户了解代取者的服务质量..."></textarea>
+                    </div>
+                    
+                    <div class="alert alert-warning">
+                        <h6 class="alert-heading">⚠️ 确认事项</h6>
+                        <ul class="mb-0 small">
+                            <li>请确认您已收到包裹，包裹完好无损</li>
+                            <li>确认收货后，酬金将结算给代取者</li>
+                            <li>您的评价将影响代取者的信用评分</li>
+                        </ul>
+                    </div>
+                    
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="confirm" required>
+                        <label class="form-check-label" for="confirm">
+                            我确认已收到包裹，服务完成，同意结算酬金
+                        </label>
+                    </div>
+                    
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-success btn-lg">
+                            ✅ 确认收货并提交评价
+                        </button>
+                        <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-outline-secondary">
+                            返回订单详情
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

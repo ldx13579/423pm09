@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}送达确认 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="card-title mb-0">📦 送达确认</h4>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info">
+                    <p class="mb-0">
+                        <strong>订单信息：</strong>{{ order.title }} (#{{ order.id }})
+                    </p>
+                    <p class="mb-0 mt-1">
+                        <strong>送达地址：</strong>{{ order.delivery_address }}
+                    </p>
+                    <p class="mb-0 mt-1">
+                        <strong>酬金：</strong>¥{{ order.reward }}
+                    </p>
+                </div>
+                
+                <div class="alert alert-warning">
+                    <h6 class="alert-heading">📷 送达照片要求</h6>
+                    <ul class="mb-0 small">
+                        <li>照片需清晰显示快递包裹和送达位置</li>
+                        <li>建议拍摄收件人签收或放置位置</li>
+                        <li>照片将作为送达凭证</li>
+                        <li>请确保证据充分，避免后续纠纷</li>
+                    </ul>
+                </div>
+                
+                <form method="POST" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <label for="photo" class="form-label">上传送达照片 *</label>
+                        <input type="file" class="form-control" id="photo" name="photo" 
+                               accept="image/*" required>
+                        <div class="form-text">
+                            支持格式：JPG、PNG、GIF，最大 16MB
+                        </div>
+                    </div>
+                    
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="confirm" required>
+                        <label class="form-check-label" for="confirm">
+                            我确认已将包裹送达指定地址，照片真实有效
+                        </label>
+                    </div>
+                    
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-success btn-lg">
+                            ✅ 确认送达
+                        </button>
+                        <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-outline-secondary">
+                            返回订单详情
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
