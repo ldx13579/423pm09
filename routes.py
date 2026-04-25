@@ -10,9 +10,22 @@ from threading import Lock
 from sqlalchemy.exc import IntegrityError
 from app import app, db
 from models import User, Order, OrderPhoto, OrderStatusHistory, Notification
+from models import GroupOrder, StoragePoint, PickupCode
 from utils import RewardCalculator, NotificationService, CreditSystem
 
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
+
+TIME_SLOTS = [
+    {'id': 'morning', 'label': '上午 (08:00-12:00)', 'start': '08:00', 'end': '12:00'},
+    {'id': 'noon', 'label': '中午 (12:00-14:00)', 'start': '12:00', 'end': '14:00'},
+    {'id': 'afternoon', 'label': '下午 (14:00-18:00)', 'start': '14:00', 'end': '18:00'},
+    {'id': 'evening', 'label': '晚上 (18:00-22:00)', 'start': '18:00', 'end': '22:00'},
+]
+
+PICKUP_POINTS = [
+    '中通快递点', '圆通快递点', '申通快递点', '韵达快递点',
+    '顺丰快递点', '京东快递点', '菜鸟驿站', '快递柜'
+]
 
 DEFAULT_REGISTRATION_TOKEN_EXPIRE_SECONDS = 300
 DEFAULT_MAX_REGISTRATIONS_PER_IP_PER_HOUR = 5
@@ -468,6 +481,9 @@ def create_order():
         flash('请先完成实名认证', 'warning')
         return redirect(url_for('verify'))
     
+    active_storage_points = StoragePoint.query.filter_by(is_active=True).all()
+    open_group_orders = GroupOrder.query.filter_by(status='open').all()
+    
     if request.method == 'POST':
         title = request.form.get('title')
         description = request.form.get('description')
@@ -482,6 +498,15 @@ def create_order():
         package_weight = request.form.get('package_weight', 0.5, type=float)
         reward = request.form.get('reward', type=float)
         expected_delivery_time = request.form.get('expected_delivery_time')
+        
+        time_slot = request.form.get('time_slot')
+        preferred_date = request.form.get('preferred_date')
+        
+        enable_group = request.form.get('enable_group') == 'on'
+        create_new_group = request.form.get('create_new_group') == 'on'
+        join_group_id = request.form.get('join_group_id', type=int)
+        
+        allow_storage = request.form.get('allow_storage') == 'on'
         
         suggested_reward = RewardCalculator.calculate_suggested_reward(
             pickup_lat=pickup_latitude,
@@ -504,33 +529,121 @@ def create_order():
             except:
                 pass
         
-        order = Order(
-            title=title,
-            description=description,
-            pickup_point=pickup_point,
-            pickup_latitude=pickup_latitude,
-            pickup_longitude=pickup_longitude,
-            delivery_address=delivery_address,
-            delivery_latitude=delivery_latitude,
-            delivery_longitude=delivery_longitude,
-            tracking_number=tracking_number,
-            package_size=package_size,
-            package_weight=package_weight,
-            reward=reward,
-            suggested_reward=suggested_reward,
-            poster_id=current_user.id,
-            expected_delivery_time=expected_dt
-        )
+        preferred_start = None
+        preferred_end = None
+        time_slot_display = None
         
-        order.add_status_history('pending', current_user.id, '订单已创建')
+        if time_slot and preferred_date:
+            slot = next((s for s in TIME_SLOTS if s['id'] == time_slot), None)
+            if slot:
+                try:
+                    date_obj = datetime.strptime(preferred_date, '%Y-%m-%d')
+                    start_hour, start_min = map(int, slot['start'].split(':'))
+                    end_hour, end_min = map(int, slot['end'].split(':'))
+                    
+                    preferred_start = date_obj.replace(hour=start_hour, minute=start_min)
+                    preferred_end = date_obj.replace(hour=end_hour, minute=end_min)
+                    time_slot_display = slot['label']
+                except:
+                    pass
         
-        db.session.add(order)
-        db.session.commit()
-        
-        flash('订单发布成功！', 'success')
-        return redirect(url_for('order_detail', order_id=order.id))
+        try:
+            order = Order(
+                title=title,
+                description=description,
+                pickup_point=pickup_point,
+                pickup_latitude=pickup_latitude,
+                pickup_longitude=pickup_longitude,
+                delivery_address=delivery_address,
+                delivery_latitude=delivery_latitude,
+                delivery_longitude=delivery_longitude,
+                tracking_number=tracking_number,
+                package_size=package_size,
+                package_weight=package_weight,
+                reward=reward,
+                suggested_reward=suggested_reward,
+                poster_id=current_user.id,
+                expected_delivery_time=expected_dt,
+                preferred_delivery_start=preferred_start,
+                preferred_delivery_end=preferred_end,
+                time_slot_preference=time_slot_display
+            )
+            
+            order.add_status_history('pending', current_user.id, '订单已创建')
+            
+            db.session.add(order)
+            db.session.flush()
+            
+            if enable_group:
+                if create_new_group:
+                    group_order = GroupOrder(
+                        pickup_point=pickup_point,
+                        pickup_latitude=pickup_latitude,
+                        pickup_longitude=pickup_longitude,
+                        leader_id=current_user.id,
+                        total_reward=reward,
+                        order_count=1,
+                        status='open',
+                        max_members=5,
+                        expires_at=datetime.utcnow() + timedelta(hours=2)
+                    )
+                    db.session.add(group_order)
+                    db.session.flush()
+                    
+                    order.group_order_id = group_order.id
+                    order.is_group_leader = True
+                    
+                    order.add_status_history('pending', current_user.id, '已创建拼单，等待其他人加入')
+                    
+                elif join_group_id:
+                    group_order = GroupOrder.query.get(join_group_id)
+                    if group_order:
+                        can_join, msg = group_order.can_join()
+                        if can_join and group_order.pickup_point == pickup_point:
+                            group_order.total_reward += reward
+                            group_order.order_count += 1
+                            
+                            order.group_order_id = group_order.id
+                            order.is_group_leader = False
+                            
+                            order.add_status_history('pending', current_user.id, f'已加入拼单 #{group_order.id}')
+                        else:
+                            flash(msg, 'danger')
+                            db.session.rollback()
+                            return redirect(url_for('create_order'))
+            
+            db.session.commit()
+            
+            if enable_group and create_new_group:
+                flash(f'订单发布成功！已创建拼单 #{group_order.id}', 'success')
+            elif enable_group and join_group_id:
+                flash(f'订单发布成功！已加入拼单 #{join_group_id}', 'success')
+            else:
+                flash('订单发布成功！', 'success')
+            
+            return redirect(url_for('order_detail', order_id=order.id))
+            
+        except IntegrityError as e:
+            db.session.rollback()
+            app.logger.error(f"IntegrityError during order creation: {str(e)}")
+            flash('订单创建失败，请重试', 'danger')
+            return redirect(url_for('create_order'))
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"Error during order creation: {str(e)}")
+            flash('订单创建失败，请稍后重试', 'danger')
+            return redirect(url_for('create_order'))
     
-    return render_template('create_order.html')
+    tomorrow = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
+    day_after = (datetime.now() + timedelta(days=2)).strftime('%Y-%m-%d')
+    
+    return render_template('create_order.html',
+                         time_slots=TIME_SLOTS,
+                         pickup_points=PICKUP_POINTS,
+                         storage_points=active_storage_points,
+                         open_group_orders=open_group_orders,
+                         tomorrow=tomorrow,
+                         day_after=day_after)
 
 @app.route('/order/<int:order_id>')
 def order_detail(order_id):
@@ -860,3 +973,282 @@ def api_order_status(order_id):
             'completed_at': order.completed_at.isoformat() if order.completed_at else None
         }
     })
+
+@app.route('/group_orders')
+@login_required
+def group_orders():
+    page = request.args.get('page', 1, type=int)
+    per_page = 10
+    
+    group_orders_paginated = GroupOrder.query.filter_by(
+        status='open'
+    ).order_by(GroupOrder.created_at.desc()).paginate(page=page, per_page=per_page)
+    
+    return render_template('group_orders.html', 
+                         group_orders=group_orders_paginated,
+                         pickup_points=PICKUP_POINTS)
+
+@app.route('/group_order/<int:group_id>')
+@login_required
+def group_order_detail(group_id):
+    group_order = GroupOrder.query.get_or_404(group_id)
+    orders = group_order.orders.all()
+    
+    return render_template('group_order_detail.html',
+                         group_order=group_order,
+                         orders=orders)
+
+@app.route('/group_order/<int:group_id>/accept', methods=['POST'])
+@login_required
+def accept_group_order(group_id):
+    group_order = GroupOrder.query.get_or_404(group_id)
+    
+    if group_order.status != 'open':
+        flash('该拼单不可接', 'danger')
+        return redirect(url_for('group_order_detail', group_id=group_id))
+    
+    can_accept, message = CreditSystem.can_accept_order(current_user)
+    if not can_accept:
+        flash(message, 'danger')
+        return redirect(url_for('group_order_detail', group_id=group_id))
+    
+    try:
+        group_order.status = 'accepting'
+        group_order.deliverer_id = current_user.id
+        group_order.accepted_at = datetime.utcnow()
+        
+        for order in group_order.orders:
+            order.status = 'accepted'
+            order.deliverer_id = current_user.id
+            order.accepted_at = datetime.utcnow()
+            order.is_locked = True
+            
+            order.add_status_history('accepted', current_user.id, '拼单已被接受')
+        
+        db.session.commit()
+        
+        for order in group_order.orders:
+            NotificationService.notify_order_accepted(order)
+        
+        flash('成功接拼单！', 'success')
+        return redirect(url_for('group_order_detail', group_id=group_id))
+        
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Error accepting group order: {str(e)}")
+        flash('接单失败，请稍后重试', 'danger')
+        return redirect(url_for('group_order_detail', group_id=group_id))
+
+@app.route('/api/group_orders/<pickup_point>')
+def api_group_orders_by_point(pickup_point):
+    group_orders = GroupOrder.query.filter_by(
+        pickup_point=pickup_point,
+        status='open'
+    ).order_by(GroupOrder.created_at.desc()).all()
+    
+    result = []
+    for go in group_orders:
+        result.append({
+            'id': go.id,
+            'pickup_point': go.pickup_point,
+            'order_count': go.order_count,
+            'max_members': go.max_members,
+            'total_reward': go.total_reward,
+            'created_at': go.created_at.isoformat(),
+            'expires_at': go.expires_at.isoformat() if go.expires_at else None
+        })
+    
+    return jsonify({'success': True, 'group_orders': result})
+
+@app.route('/storage_points')
+@login_required
+def storage_points():
+    active_points = StoragePoint.query.filter_by(is_active=True).all()
+    return render_template('storage_points.html', storage_points=active_points)
+
+@app.route('/storage_point/<int:point_id>')
+@login_required
+def storage_point_detail(point_id):
+    storage_point = StoragePoint.query.get_or_404(point_id)
+    return render_template('storage_point_detail.html', storage_point=storage_point)
+
+@app.route('/order/<int:order_id>/store', methods=['GET', 'POST'])
+@login_required
+def store_order(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.deliverer_id != current_user.id:
+        flash('您不是该订单的代取者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status not in ['picked_up', 'in_transit']:
+        flash('该订单不在可暂存状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    active_points = StoragePoint.query.filter_by(is_active=True).all()
+    
+    if request.method == 'POST':
+        point_id = request.form.get('storage_point_id', type=int)
+        storage_point = StoragePoint.query.get(point_id)
+        
+        if not storage_point or not storage_point.is_active:
+            flash('无效的保管点', 'danger')
+            return redirect(url_for('store_order', order_id=order_id))
+        
+        if not storage_point.has_available_space():
+            flash('该保管点已满', 'danger')
+            return redirect(url_for('store_order', order_id=order_id))
+        
+        try:
+            success, msg = storage_point.store_package(order)
+            
+            if success:
+                pickup_code = PickupCode.create_for_order(order, storage_point)
+                
+                order.status = 'stored'
+                order.add_status_history('stored', current_user.id, f'包裹已暂存至 {storage_point.name}，取件码: {pickup_code.code}')
+                
+                db.session.commit()
+                
+                NotificationService.create_notification(
+                    user_id=order.poster_id,
+                    title='包裹已暂存',
+                    message=f'您的订单「{order.title}」已暂存至 {storage_point.name}，取件码: {pickup_code.code}',
+                    notification_type='info',
+                    order_id=order.id
+                )
+                
+                flash(f'包裹已暂存！取件码: {pickup_code.code}', 'success')
+                return redirect(url_for('order_detail', order_id=order_id))
+            else:
+                flash(msg, 'danger')
+                return redirect(url_for('store_order', order_id=order_id))
+                
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"Error storing order: {str(e)}")
+            flash('暂存失败，请稍后重试', 'danger')
+            return redirect(url_for('store_order', order_id=order_id))
+    
+    return render_template('store_order.html',
+                         order=order,
+                         storage_points=active_points)
+
+@app.route('/order/<int:order_id>/pickup_code', methods=['GET', 'POST'])
+@login_required
+def pickup_with_code(order_id):
+    order = Order.query.get_or_404(order_id)
+    
+    if order.poster_id != current_user.id:
+        flash('您不是该订单的发布者', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if order.status != 'stored':
+        flash('该订单不在可取件状态', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    pickup_code = PickupCode.query.filter_by(
+        order_id=order_id,
+        is_used=False
+    ).first()
+    
+    if not pickup_code:
+        flash('取件码不存在或已使用', 'danger')
+        return redirect(url_for('order_detail', order_id=order_id))
+    
+    if request.method == 'POST':
+        input_code = request.form.get('pickup_code', '')
+        
+        is_valid, message = pickup_code.validate(input_code)
+        
+        if not is_valid:
+            flash(message, 'danger')
+            return redirect(url_for('pickup_with_code', order_id=order_id))
+        
+        try:
+            pickup_code.use()
+            
+            if pickup_code.storage_point:
+                pickup_code.storage_point.pickup_package(order)
+            
+            order.status = 'delivered'
+            order.delivered_at = datetime.utcnow()
+            order.add_status_history('delivered', current_user.id, f'已凭取件码取件')
+            
+            db.session.commit()
+            
+            NotificationService.notify_order_delivered(order)
+            
+            flash('取件成功！', 'success')
+            return redirect(url_for('order_detail', order_id=order_id))
+            
+        except Exception as e:
+            db.session.rollback()
+            app.logger.error(f"Error during pickup with code: {str(e)}")
+            flash('取件失败，请稍后重试', 'danger')
+            return redirect(url_for('pickup_with_code', order_id=order_id))
+    
+    return render_template('pickup_with_code.html',
+                         order=order,
+                         pickup_code=pickup_code)
+
+@app.route('/api/pickup_code/validate', methods=['POST'])
+@login_required
+def api_validate_pickup_code():
+    data = request.get_json()
+    code = data.get('code', '')
+    order_id = data.get('order_id')
+    
+    pickup_code = PickupCode.query.filter_by(
+        order_id=order_id,
+        code=code,
+        is_used=False
+    ).first()
+    
+    if not pickup_code:
+        return jsonify({'success': False, 'message': '取件码无效或已使用'})
+    
+    is_valid, message = pickup_code.validate(code)
+    return jsonify({'success': is_valid, 'message': message})
+
+def init_storage_points():
+    with app.app_context():
+        existing = StoragePoint.query.first()
+        if not existing:
+            default_points = [
+                StoragePoint(
+                    name='宿舍区驿站',
+                    location='宿舍1号楼南侧',
+                    description='24小时自助驿站',
+                    opening_hours='00:00 - 24:00',
+                    capacity=100,
+                    current_usage=0
+                ),
+                StoragePoint(
+                    name='教学楼驿站',
+                    location='教学楼A座大厅',
+                    description='工作日开放',
+                    opening_hours='08:00 - 22:00',
+                    capacity=50,
+                    current_usage=0
+                ),
+                StoragePoint(
+                    name='图书馆驿站',
+                    location='图书馆负一层',
+                    description='靠近自习区',
+                    opening_hours='09:00 - 21:00',
+                    capacity=80,
+                    current_usage=0
+                ),
+            ]
+            
+            for point in default_points:
+                db.session.add(point)
+            db.session.commit()
+            
+            app.logger.info("Default storage points initialized")
+
+@app.before_first_request
+def initialize_data():
+    db.create_all()
+    init_storage_points()

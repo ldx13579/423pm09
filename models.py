@@ -87,6 +87,17 @@ class Order(db.Model):
     completed_at = db.Column(db.DateTime, nullable=True)
     expected_delivery_time = db.Column(db.DateTime, nullable=True)
     
+    preferred_delivery_start = db.Column(db.DateTime, nullable=True)
+    preferred_delivery_end = db.Column(db.DateTime, nullable=True)
+    time_slot_preference = db.Column(db.String(50), nullable=True)
+    
+    group_order_id = db.Column(db.Integer, db.ForeignKey('group_order.id'), nullable=True)
+    is_group_leader = db.Column(db.Boolean, default=False)
+    shared_reward = db.Column(db.Float, nullable=True)
+    
+    storage_point_id = db.Column(db.Integer, db.ForeignKey('storage_point.id'), nullable=True)
+    stored_at = db.Column(db.DateTime, nullable=True)
+    
     rating = db.Column(db.Integer, nullable=True)
     comment = db.Column(db.Text, nullable=True)
     
@@ -102,6 +113,13 @@ class Order(db.Model):
         )
         db.session.add(history)
         return history
+    
+    def get_time_slot_display(self):
+        if self.time_slot_preference:
+            return self.time_slot_preference
+        if self.preferred_delivery_start and self.preferred_delivery_end:
+            return f"{self.preferred_delivery_start.strftime('%H:%M')} - {self.preferred_delivery_end.strftime('%H:%M')}"
+        return None
     
     def __repr__(self):
         return f'<Order {self.id} - {self.status}>'
@@ -140,3 +158,195 @@ class Notification(db.Model):
     
     def __repr__(self):
         return f'<Notification {self.id} - {self.title}>'
+
+class GroupOrder(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    
+    pickup_point = db.Column(db.String(100), nullable=False)
+    pickup_latitude = db.Column(db.Float, nullable=True)
+    pickup_longitude = db.Column(db.Float, nullable=True)
+    
+    leader_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    deliverer_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    
+    total_reward = db.Column(db.Float, default=0.0)
+    order_count = db.Column(db.Integer, default=1)
+    
+    status = db.Column(db.String(20), default='open')  # open, accepting, picked_up, in_transit, delivered, completed, cancelled
+    is_locked = db.Column(db.Boolean, default=False)
+    
+    max_members = db.Column(db.Integer, default=5)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    accepted_at = db.Column(db.DateTime, nullable=True)
+    
+    orders = db.relationship('Order', backref='group_order', lazy='dynamic')
+    
+    def add_order(self, order):
+        if self.order_count >= self.max_members:
+            return False, '拼单已满员'
+        
+        if order.pickup_point != self.pickup_point:
+            return False, '取件点不一致，无法加入拼单'
+        
+        order.group_order_id = self.id
+        order.is_group_leader = (self.order_count == 0)
+        
+        self.total_reward += order.reward
+        self.order_count += 1
+        
+        self._calculate_shared_rewards()
+        
+        return True, '成功加入拼单'
+    
+    def _calculate_shared_rewards(self):
+        orders = self.orders.all()
+        if not orders:
+            return
+        
+        base_reward = self.total_reward * 0.6
+        size_bonus = self.total_reward * 0.4
+        
+        total_weight = sum(o.package_weight for o in orders)
+        
+        for order in orders:
+            if total_weight > 0:
+                weight_ratio = order.package_weight / total_weight
+            else:
+                weight_ratio = 1 / len(orders)
+            
+            base_share = base_reward / len(orders)
+            size_share = size_bonus * weight_ratio
+            
+            order.shared_reward = round(base_share + size_share, 2)
+    
+    def can_join(self):
+        if self.status != 'open':
+            return False, '拼单已关闭'
+        
+        if self.order_count >= self.max_members:
+            return False, '拼单已满员'
+        
+        if self.expires_at and datetime.utcnow() > self.expires_at:
+            return False, '拼单已过期'
+        
+        return True, '可以加入'
+    
+    def __repr__(self):
+        return f'<GroupOrder {self.id} - {self.status}>'
+
+class StoragePoint(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    
+    name = db.Column(db.String(100), nullable=False)
+    location = db.Column(db.String(200), nullable=False)
+    latitude = db.Column(db.Float, nullable=True)
+    longitude = db.Column(db.Float, nullable=True)
+    
+    description = db.Column(db.Text, nullable=True)
+    opening_hours = db.Column(db.String(100), nullable=True)
+    
+    contact_phone = db.Column(db.String(20), nullable=True)
+    
+    capacity = db.Column(db.Integer, default=100)
+    current_usage = db.Column(db.Integer, default=0)
+    
+    is_active = db.Column(db.Boolean, default=True)
+    
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    orders = db.relationship('Order', backref='storage_point', lazy='dynamic')
+    pickup_codes = db.relationship('PickupCode', backref='storage_point', lazy='dynamic')
+    
+    def has_available_space(self):
+        return self.current_usage < self.capacity
+    
+    def store_package(self, order):
+        if not self.has_available_space():
+            return False, '保管点已满'
+        
+        order.storage_point_id = self.id
+        order.stored_at = datetime.utcnow()
+        self.current_usage += 1
+        
+        return True, '包裹已存入保管点'
+    
+    def pickup_package(self, order):
+        if order.storage_point_id != self.id:
+            return False, '包裹不在此保管点'
+        
+        self.current_usage = max(0, self.current_usage - 1)
+        
+        return True, '包裹已取出'
+    
+    def __repr__(self):
+        return f'<StoragePoint {self.id} - {self.name}>'
+
+class PickupCode(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    
+    code = db.Column(db.String(10), unique=True, nullable=False)
+    
+    order_id = db.Column(db.Integer, db.ForeignKey('order.id'), nullable=False)
+    storage_point_id = db.Column(db.Integer, db.ForeignKey('storage_point.id'), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    
+    is_used = db.Column(db.Boolean, default=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    
+    expires_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    @staticmethod
+    def generate_code(length=6):
+        import random
+        import string
+        
+        while True:
+            code = ''.join(random.choices(string.digits, k=length))
+            existing = PickupCode.query.filter_by(code=code, is_used=False).first()
+            if not existing:
+                return code
+    
+    @staticmethod
+    def create_for_order(order, storage_point, expire_hours=24):
+        code = PickupCode.generate_code()
+        
+        pickup_code = PickupCode(
+            code=code,
+            order_id=order.id,
+            storage_point_id=storage_point.id,
+            user_id=order.poster_id,
+            expires_at=datetime.utcnow() + timedelta(hours=expire_hours)
+        )
+        
+        db.session.add(pickup_code)
+        db.session.commit()
+        
+        return pickup_code
+    
+    def validate(self, input_code):
+        if self.is_used:
+            return False, '取件码已使用'
+        
+        if datetime.utcnow() > self.expires_at:
+            return False, '取件码已过期'
+        
+        if self.code != input_code:
+            return False, '取件码不正确'
+        
+        return True, '取件码有效'
+    
+    def use(self):
+        if self.is_used:
+            return False, '取件码已使用'
+        
+        self.is_used = True
+        self.used_at = datetime.utcnow()
+        db.session.commit()
+        
+        return True, '取件码已使用'
+    
+    def __repr__(self):
+        return f'<PickupCode {self.id} - {self.code}>'
