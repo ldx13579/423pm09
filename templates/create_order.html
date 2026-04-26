@@ -196,8 +196,8 @@
                                                 </p>
                                             </div>
                                             <small class="text-muted">
-                                                {% if go.expires_at %}
-                                                剩余: {{ (go.expires_at - datetime.utcnow()).seconds // 60 }} 分钟
+                                                {% if go.remaining_minutes is not none %}
+                                                剩余: {{ go.remaining_minutes }} 分钟
                                                 {% endif %}
                                             </small>
                                         </div>
@@ -375,6 +375,19 @@ document.addEventListener('DOMContentLoaded', function() {
             });
     }
     
+    let calculateTimeout = null;
+    
+    function debounce(func, wait) {
+        return function executedFunction(...args) {
+            const later = () => {
+                clearTimeout(calculateTimeout);
+                func(...args);
+            };
+            clearTimeout(calculateTimeout);
+            calculateTimeout = setTimeout(later, wait);
+        };
+    }
+    
     function calculateReward() {
         const data = {
             pickup_latitude: parseFloat(document.getElementById('pickup_latitude').value) || null,
@@ -384,6 +397,10 @@ document.addEventListener('DOMContentLoaded', function() {
             package_size: document.getElementById('package_size').value,
             package_weight: parseFloat(document.getElementById('package_weight').value) || 0.5
         };
+        
+        suggestedRewardEl.textContent = '计算中...';
+        minRewardEl.textContent = '--';
+        maxRewardEl.textContent = '--';
         
         fetch('/calculate_reward', {
             method: 'POST',
@@ -399,9 +416,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 minRewardEl.textContent = `¥${result.min_reward}`;
                 maxRewardEl.textContent = `¥${result.max_reward}`;
                 
-                if (!rewardInput.value) {
+                if (!rewardInput.value || rewardInput.value == '0') {
                     rewardInput.value = result.suggested_reward;
                 }
+            } else {
+                suggestedRewardEl.textContent = '计算失败，请手动填写';
             }
         })
         .catch(error => {
@@ -409,6 +428,8 @@ document.addEventListener('DOMContentLoaded', function() {
             suggestedRewardEl.textContent = '计算失败，请手动填写';
         });
     }
+    
+    const debouncedCalculate = debounce(calculateReward, 300);
     
     function validateForm() {
         const errors = [];
@@ -444,8 +465,21 @@ document.addEventListener('DOMContentLoaded', function() {
     
     calcBtn.addEventListener('click', calculateReward);
     
-    document.getElementById('package_size').addEventListener('change', calculateReward);
-    document.getElementById('package_weight').addEventListener('change', calculateReward);
+    document.getElementById('pickup_point').addEventListener('change', function() {
+        debouncedCalculate();
+        if (enableGroup.checked && document.getElementById('join_existing_group').checked) {
+            loadAvailableGroups();
+        }
+    });
+    
+    document.getElementById('package_size').addEventListener('change', debouncedCalculate);
+    document.getElementById('package_weight').addEventListener('input', debouncedCalculate);
+    document.getElementById('package_weight').addEventListener('change', debouncedCalculate);
+    
+    document.getElementById('pickup_latitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('pickup_longitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('delivery_latitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('delivery_longitude').addEventListener('input', debouncedCalculate);
     
     orderForm.addEventListener('submit', function(e) {
         e.preventDefault();

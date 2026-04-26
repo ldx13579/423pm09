@@ -482,7 +482,27 @@ def create_order():
         return redirect(url_for('verify'))
     
     active_storage_points = StoragePoint.query.filter_by(is_active=True).all()
-    open_group_orders = GroupOrder.query.filter_by(status='open').all()
+    open_group_orders_query = GroupOrder.query.filter_by(status='open').all()
+    
+    open_group_orders = []
+    now = datetime.utcnow()
+    for go in open_group_orders_query:
+        remaining_minutes = None
+        if go.expires_at:
+            delta = go.expires_at - now
+            if delta.total_seconds() > 0:
+                remaining_minutes = int(delta.total_seconds() // 60)
+        
+        open_group_orders.append({
+            'id': go.id,
+            'pickup_point': go.pickup_point,
+            'order_count': go.order_count,
+            'max_members': go.max_members,
+            'total_reward': go.total_reward,
+            'created_at': go.created_at,
+            'expires_at': go.expires_at,
+            'remaining_minutes': remaining_minutes
+        })
     
     if request.method == 'POST':
         title = request.form.get('title')
