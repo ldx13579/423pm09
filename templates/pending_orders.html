@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+
+{% block title %}待接订单 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">🔍 待接订单</h2>
+        <p class="text-muted">浏览当前可接的代取订单</p>
+    </div>
+</div>
+
+{% if orders.items %}
+<div class="row">
+    {% for order in orders.items %}
+    <div class="col-md-6 col-lg-4 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span class="fw-bold">{{ order.title }}</span>
+                <span class="badge bg-{% if order.package_size == 'small' %}secondary{% elif order.package_size == 'medium' %}warning{% else %}danger{% endif %}">
+                    {{ order.package_size }}
+                </span>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <p class="mb-1">
+                        <strong>📍 取件点：</strong>{{ order.pickup_point }}
+                    </p>
+                    <p class="mb-1">
+                        <strong>📦 快递单号：</strong>{{ order.tracking_number }}
+                    </p>
+                    <p class="mb-1">
+                        <strong>🏠 送达地址：</strong>{{ order.delivery_address }}
+                    </p>
+                    <p class="mb-0">
+                        <strong>⚖️ 重量：</strong>{{ order.package_weight }} kg
+                    </p>
+                </div>
+                
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-success fw-bold fs-5">¥{{ order.reward }}</span>
+                        {% if order.suggested_reward %}
+                        <small class="text-muted ms-1">(建议: ¥{{ order.suggested_reward }})</small>
+                        {% endif %}
+                    </div>
+                    <small class="text-muted">{{ order.created_at.strftime('%m-%d %H:%M') }}</small>
+                </div>
+                
+                {% if order.poster %}
+                <div class="mt-3 pt-3 border-top">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="fw-bold">{{ order.poster.username }}</span>
+                            {% if order.poster.is_verified %}
+                            <span class="badge bg-success ms-1">已认证</span>
+                            {% endif %}
+                        </div>
+                        <small class="text-muted">信用分: {{ order.poster.credit_score | round(1) }}</small>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+            <div class="card-footer">
+                <div class="d-grid gap-2">
+                    <a href="{{ url_for('order_detail', order_id=order.id) }}" class="btn btn-outline-primary">
+                        查看详情
+                    </a>
+                    {% if current_user.is_authenticated and order.poster_id != current_user.id %}
+                    <form method="POST" action="{{ url_for('accept_order', order_id=order.id) }}">
+                        <button type="submit" class="btn btn-primary w-100" 
+                                onclick="return confirm('确定要接这个订单吗？')">
+                            🎯 立即接单
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+{% if orders.pages > 1 %}
+<nav aria-label="Page navigation">
+    <ul class="pagination justify-content-center">
+        {% if orders.has_prev %}
+        <li class="page-item">
+            <a class="page-link" href="{{ url_for('pending_orders', page=orders.prev_num) }}">上一页</a>
+        </li>
+        {% else %}
+        <li class="page-item disabled">
+            <span class="page-link">上一页</span>
+        </li>
+        {% endif %}
+        
+        {% for page_num in orders.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
+            {% if page_num %}
+                {% if orders.page == page_num %}
+                <li class="page-item active">
+                    <span class="page-link">{{ page_num }}</span>
+                </li>
+                {% else %}
+                <li class="page-item">
+                    <a class="page-link" href="{{ url_for('pending_orders', page=page_num) }}">{{ page_num }}</a>
+                </li>
+                {% endif %}
+            {% else %}
+            <li class="page-item disabled">
+                <span class="page-link">...</span>
+            </li>
+            {% endif %}
+        {% endfor %}
+        
+        {% if orders.has_next %}
+        <li class="page-item">
+            <a class="page-link" href="{{ url_for('pending_orders', page=orders.next_num) }}">下一页</a>
+        </li>
+        {% else %}
+        <li class="page-item disabled">
+            <span class="page-link">下一页</span>
+        </li>
+        {% endif %}
+    </ul>
+</nav>
+{% endif %}
+
+{% else %}
+<div class="card">
+    <div class="card-body text-center py-5">
+        <h5 class="text-muted">暂无可接订单</h5>
+        <p class="text-muted">请稍后再查看，或<a href="{{ url_for('dashboard') }}">返回控制台</a></p>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,512 @@
+{% extends "base.html" %}
+
+{% block title %}发布订单 - 校园快递代取系统{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="card-title mb-0">📦 发布代取订单</h4>
+            </div>
+            <div class="card-body">
+                <form method="POST" id="orderForm" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="title" class="form-label">订单标题 *</label>
+                            <input type="text" class="form-control" id="title" name="title" 
+                                   placeholder="例如：代取中通快递" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="tracking_number" class="form-label">快递单号 *</label>
+                            <input type="text" class="form-control" id="tracking_number" name="tracking_number" 
+                                   placeholder="请输入快递单号" required>
+                        </div>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="description" class="form-label">订单描述</label>
+                        <textarea class="form-control" id="description" name="description" rows="2"
+                                  placeholder="补充说明（可选）：例如包裹大小、特殊要求等"></textarea>
+                    </div>
+                    
+                    <div class="card mb-3">
+                        <div class="card-header bg-light">
+                            <h6 class="mb-0">📍 取件信息</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="row">
+                                <div class="col-md-8 mb-3">
+                                    <label for="pickup_point" class="form-label">取件点 *</label>
+                                    <select class="form-select" id="pickup_point" name="pickup_point" required>
+                                        <option value="">请选择取件点</option>
+                                        {% for point in pickup_points %}
+                                        <option value="{{ point }}">{{ point }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-4 mb-3">
+                                    <label for="package_size" class="form-label">包裹大小 *</label>
+                                    <select class="form-select" id="package_size" name="package_size" required>
+                                        <option value="small">小件 (文件/小包裹)</option>
+                                        <option value="medium">中件 (普通包裹)</option>
+                                        <option value="large">大件 (重物/大件)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <label for="pickup_latitude" class="form-label">取件纬度 (可选)</label>
+                                    <input type="number" step="any" class="form-control" id="pickup_latitude" 
+                                           name="pickup_latitude" placeholder="例如：39.9042">
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label for="pickup_longitude" class="form-label">取件经度 (可选)</label>
+                                    <input type="number" step="any" class="form-control" id="pickup_longitude" 
+                                           name="pickup_longitude" placeholder="例如：116.4074">
+                                </div>
+                            </div>
+                            <div class="mb-3">
+                                <label for="package_weight" class="form-label">预估重量 (kg)</label>
+                                <input type="number" step="0.1" min="0.1" class="form-control" id="package_weight" 
+                                       name="package_weight" value="0.5">
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="card mb-3">
+                        <div class="card-header bg-light">
+                            <h6 class="mb-0">🏠 送达信息</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="mb-3">
+                                <label for="delivery_address" class="form-label">送达地址 *</label>
+                                <input type="text" class="form-control" id="delivery_address" name="delivery_address" 
+                                       placeholder="例如：宿舍1号楼302室" required>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <label for="delivery_latitude" class="form-label">送达纬度 (可选)</label>
+                                    <input type="number" step="any" class="form-control" id="delivery_latitude" 
+                                           name="delivery_latitude" placeholder="例如：39.9042">
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label for="delivery_longitude" class="form-label">送达经度 (可选)</label>
+                                    <input type="number" step="any" class="form-control" id="delivery_longitude" 
+                                           name="delivery_longitude" placeholder="例如：116.4074">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="card mb-3">
+                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                            <h6 class="mb-0">⏰ 预约送达时间段</h6>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="enable_time_slot" name="enable_time_slot">
+                                <label class="form-check-label" for="enable_time_slot">启用预约</label>
+                            </div>
+                        </div>
+                        <div class="card-body" id="timeSlotSection" style="display: none;">
+                            <div class="alert alert-info">
+                                <small>💡 预约送达时间段可以让代取者在您指定的时间内送达，提高服务体验。</small>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <label for="preferred_date" class="form-label">选择日期</label>
+                                    <select class="form-select" id="preferred_date" name="preferred_date">
+                                        <option value="{{ tomorrow }}">明天 ({{ tomorrow }})</option>
+                                        <option value="{{ day_after }}">后天 ({{ day_after }})</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label for="time_slot" class="form-label">选择时间段</label>
+                                    <select class="form-select" id="time_slot" name="time_slot">
+                                        {% for slot in time_slots %}
+                                        <option value="{{ slot.id }}">{{ slot.label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="card mb-3">
+                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                            <h6 class="mb-0">👥 拼单代取</h6>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="enable_group" name="enable_group">
+                                <label class="form-check-label" for="enable_group">启用拼单</label>
+                            </div>
+                        </div>
+                        <div class="card-body" id="groupSection" style="display: none;">
+                            <div class="alert alert-success">
+                                <small>
+                                    💰 拼单优惠：同一取件点的订单可以合并代取，分摊酬金，省钱更划算！<br>
+                                    最多5人拼单，酬金按包裹大小和重量智能分摊。
+                                </small>
+                            </div>
+                            
+                            <div class="mb-3">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="group_option" id="create_new_group" 
+                                           value="create" checked>
+                                    <label class="form-check-label" for="create_new_group">
+                                        <strong>🆕 创建新拼单</strong>
+                                        <p class="text-muted small mb-0">成为拼单发起人，等待其他人加入</p>
+                                    </label>
+                                </div>
+                            </div>
+                            
+                            <div class="mb-3">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="group_option" id="join_existing_group" 
+                                           value="join">
+                                    <label class="form-check-label" for="join_existing_group">
+                                        <strong>🔗 加入现有拼单</strong>
+                                        <p class="text-muted small mb-0">选择相同取件点的拼单加入</p>
+                                    </label>
+                                </div>
+                            </div>
+                            
+                            <div id="joinGroupSection" style="display: none;">
+                                <div class="mb-3">
+                                    <label for="join_group_id" class="form-label">选择拼单</label>
+                                    <select class="form-select" id="join_group_id" name="join_group_id">
+                                        <option value="">请先选择取件点</option>
+                                    </select>
+                                    <div class="form-text" id="groupInfo"></div>
+                                </div>
+                            </div>
+                            
+                            {% if open_group_orders %}
+                            <div class="mt-3">
+                                <p class="text-muted small mb-2">当前可加入的拼单：</p>
+                                <div class="list-group">
+                                    {% for go in open_group_orders %}
+                                    <div class="list-group-item list-group-item-action">
+                                        <div class="d-flex justify-content-between">
+                                            <div>
+                                                <strong>#{{ go.id }} - {{ go.pickup_point }}</strong>
+                                                <p class="text-muted small mb-0">
+                                                    {{ go.order_count }}/{{ go.max_members }} 人 | 
+                                                    总酬金: ¥{{ go.total_reward }}
+                                                </p>
+                                            </div>
+                                            <small class="text-muted">
+                                                {% if go.remaining_minutes is not none %}
+                                                剩余: {{ go.remaining_minutes }} 分钟
+                                                {% endif %}
+                                            </small>
+                                        </div>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                    
+                    <div class="card mb-3">
+                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                            <h6 class="mb-0">📦 临时保管服务</h6>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="allow_storage" name="allow_storage">
+                                <label class="form-check-label" for="allow_storage">允许暂存</label>
+                            </div>
+                        </div>
+                        <div class="card-body" id="storageSection" style="display: none;">
+                            <div class="alert alert-warning">
+                                <small>
+                                    🏪 开启后，如果您无法及时收件，代取者可将包裹暂存至校内驿站，
+                                    系统会生成取件码供您自提。<br>
+                                    <strong>注意：</strong>暂存服务可能产生额外费用，具体以驿站为准。
+                                </small>
+                            </div>
+                            
+                            {% if storage_points %}
+                            <p class="text-muted small mb-2">校内保管点：</p>
+                            <div class="row">
+                                {% for point in storage_points %}
+                                <div class="col-md-6 mb-2">
+                                    <div class="card card-body py-2">
+                                        <strong>{{ point.name }}</strong>
+                                        <p class="text-muted small mb-0">{{ point.location }}</p>
+                                        <small class="text-muted">{{ point.opening_hours }}</small>
+                                    </div>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            {% else %}
+                            <p class="text-muted">暂无可用于暂存的保管点</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                    
+                    <div class="card mb-4">
+                        <div class="card-header bg-light">
+                            <h6 class="mb-0">💰 酬金设置</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="alert alert-info">
+                                <p class="mb-0">
+                                    <strong>系统建议酬金：</strong>
+                                    <span id="suggestedReward" class="text-primary fw-bold">请先填写取件和送达信息</span>
+                                </p>
+                                <p class="small mt-1 mb-0">
+                                    合理范围：<span id="minReward">--</span> ~ <span id="maxReward">--</span>
+                                    <button type="button" class="btn btn-sm btn-outline-primary ms-2" id="calcBtn">
+                                        计算建议酬金
+                                    </button>
+                                </p>
+                            </div>
+                            <div class="mb-3">
+                                <label for="reward" class="form-label">您设置的酬金 (元) *</label>
+                                <input type="number" step="0.01" min="3" class="form-control" id="reward" 
+                                       name="reward" placeholder="请输入酬金金额" required>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div id="errorAlert" class="alert alert-danger d-none">
+                        <ul id="errorList" class="mb-0"></ul>
+                    </div>
+                    
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg" id="submitBtn">
+                            📤 发布订单
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isSubmitting = false;
+
+document.addEventListener('DOMContentLoaded', function() {
+    const calcBtn = document.getElementById('calcBtn');
+    const suggestedRewardEl = document.getElementById('suggestedReward');
+    const minRewardEl = document.getElementById('minReward');
+    const maxRewardEl = document.getElementById('maxReward');
+    const rewardInput = document.getElementById('reward');
+    const submitBtn = document.getElementById('submitBtn');
+    const orderForm = document.getElementById('orderForm');
+    const errorAlert = document.getElementById('errorAlert');
+    const errorList = document.getElementById('errorList');
+    
+    const enableTimeSlot = document.getElementById('enable_time_slot');
+    const timeSlotSection = document.getElementById('timeSlotSection');
+    
+    const enableGroup = document.getElementById('enable_group');
+    const groupSection = document.getElementById('groupSection');
+    
+    const allowStorage = document.getElementById('allow_storage');
+    const storageSection = document.getElementById('storageSection');
+    
+    const pickupPoint = document.getElementById('pickup_point');
+    const groupOptionRadios = document.querySelectorAll('input[name="group_option"]');
+    const joinGroupSection = document.getElementById('joinGroupSection');
+    const joinGroupId = document.getElementById('join_group_id');
+    const groupInfo = document.getElementById('groupInfo');
+    
+    enableTimeSlot.addEventListener('change', function() {
+        timeSlotSection.style.display = this.checked ? 'block' : 'none';
+    });
+    
+    enableGroup.addEventListener('change', function() {
+        groupSection.style.display = this.checked ? 'block' : 'none';
+    });
+    
+    allowStorage.addEventListener('change', function() {
+        storageSection.style.display = this.checked ? 'block' : 'none';
+    });
+    
+    groupOptionRadios.forEach(radio => {
+        radio.addEventListener('change', function() {
+            if (this.value === 'join') {
+                joinGroupSection.style.display = 'block';
+                if (pickupPoint.value) {
+                    loadAvailableGroups();
+                }
+            } else {
+                joinGroupSection.style.display = 'none';
+            }
+        });
+    });
+    
+    pickupPoint.addEventListener('change', function() {
+        if (enableGroup.checked && document.getElementById('join_existing_group').checked) {
+            loadAvailableGroups();
+        }
+    });
+    
+    function loadAvailableGroups() {
+        const point = pickupPoint.value;
+        if (!point) {
+            joinGroupId.innerHTML = '<option value="">请先选择取件点</option>';
+            return;
+        }
+        
+        fetch(`/api/group_orders/${encodeURIComponent(point)}`)
+            .then(response => response.json())
+            .then(result => {
+                if (result.success && result.group_orders.length > 0) {
+                    let options = '<option value="">请选择拼单</option>';
+                    result.group_orders.forEach(go => {
+                        options += `<option value="${go.id}">
+                            #${go.id} - ${go.order_count}/${go.max_members}人 - ¥${go.total_reward}
+                        </option>`;
+                    });
+                    joinGroupId.innerHTML = options;
+                } else {
+                    joinGroupId.innerHTML = '<option value="">该取件点暂无可用拼单</option>';
+                }
+            })
+            .catch(error => {
+                console.error('Error loading groups:', error);
+                joinGroupId.innerHTML = '<option value="">加载失败，请重试</option>';
+            });
+    }
+    
+    let calculateTimeout = null;
+    
+    function debounce(func, wait) {
+        return function executedFunction(...args) {
+            const later = () => {
+                clearTimeout(calculateTimeout);
+                func(...args);
+            };
+            clearTimeout(calculateTimeout);
+            calculateTimeout = setTimeout(later, wait);
+        };
+    }
+    
+    function calculateReward() {
+        const data = {
+            pickup_latitude: parseFloat(document.getElementById('pickup_latitude').value) || null,
+            pickup_longitude: parseFloat(document.getElementById('pickup_longitude').value) || null,
+            delivery_latitude: parseFloat(document.getElementById('delivery_latitude').value) || null,
+            delivery_longitude: parseFloat(document.getElementById('delivery_longitude').value) || null,
+            package_size: document.getElementById('package_size').value,
+            package_weight: parseFloat(document.getElementById('package_weight').value) || 0.5
+        };
+        
+        suggestedRewardEl.textContent = '计算中...';
+        minRewardEl.textContent = '--';
+        maxRewardEl.textContent = '--';
+        
+        fetch('/calculate_reward', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(data)
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                suggestedRewardEl.textContent = `¥${result.suggested_reward}`;
+                minRewardEl.textContent = `¥${result.min_reward}`;
+                maxRewardEl.textContent = `¥${result.max_reward}`;
+                
+                if (!rewardInput.value || rewardInput.value == '0') {
+                    rewardInput.value = result.suggested_reward;
+                }
+            } else {
+                suggestedRewardEl.textContent = '计算失败，请手动填写';
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            suggestedRewardEl.textContent = '计算失败，请手动填写';
+        });
+    }
+    
+    const debouncedCalculate = debounce(calculateReward, 300);
+    
+    function validateForm() {
+        const errors = [];
+        
+        const title = document.getElementById('title').value.trim();
+        const trackingNumber = document.getElementById('tracking_number').value.trim();
+        const pickupPoint = document.getElementById('pickup_point').value;
+        const deliveryAddress = document.getElementById('delivery_address').value.trim();
+        const reward = parseFloat(document.getElementById('reward').value);
+        
+        if (!title) {
+            errors.push('请输入订单标题');
+        }
+        
+        if (!trackingNumber) {
+            errors.push('请输入快递单号');
+        }
+        
+        if (!pickupPoint) {
+            errors.push('请选择取件点');
+        }
+        
+        if (!deliveryAddress) {
+            errors.push('请输入送达地址');
+        }
+        
+        if (!reward || reward < 3) {
+            errors.push('酬金不能少于3元');
+        }
+        
+        return errors;
+    }
+    
+    calcBtn.addEventListener('click', calculateReward);
+    
+    document.getElementById('pickup_point').addEventListener('change', function() {
+        debouncedCalculate();
+        if (enableGroup.checked && document.getElementById('join_existing_group').checked) {
+            loadAvailableGroups();
+        }
+    });
+    
+    document.getElementById('package_size').addEventListener('change', debouncedCalculate);
+    document.getElementById('package_weight').addEventListener('input', debouncedCalculate);
+    document.getElementById('package_weight').addEventListener('change', debouncedCalculate);
+    
+    document.getElementById('pickup_latitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('pickup_longitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('delivery_latitude').addEventListener('input', debouncedCalculate);
+    document.getElementById('delivery_longitude').addEventListener('input', debouncedCalculate);
+    
+    orderForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (isSubmitting) {
+            return;
+        }
+        
+        const errors = validateForm();
+        
+        if (errors.length > 0) {
+            errorList.innerHTML = errors.map(e => `<li>${e}</li>`).join('');
+            errorAlert.classList.remove('d-none');
+            errorAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+        
+        errorAlert.classList.add('d-none');
+        
+        isSubmitting = true;
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>发布中...';
+        
+        orderForm.submit();
+    });
+    
+    calculateReward();
+});
+</script>
+{% endblock %}
